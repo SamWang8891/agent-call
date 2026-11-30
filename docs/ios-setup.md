@@ -156,6 +156,21 @@ Home screen: 「回撥未接來電」 starts a callback session (below). Its res
 (「回撥 2 通未接來電」, 「目前有通話進行中」, errors) shows under the button, and
 a red 「N 通未接來電」 tag on it counts the missed-call notifications.
 
+Calling an agent: the 「打給 agent」 section lists the agents from
+`GET /v1/devices/{id}/agents` (refreshed at launch, when the app comes to the
+front, and by pulling the list down; the last list is cached). Each agent has
+a button 「打給 Hermes」. It starts an outgoing CallKit call whose handle and
+name are the agent's, so Phone › Recents shows "Hermes"; the app then calls
+`POST /v1/devices/{id}/dial {agent}` and the session runs like a callback
+(`hello{state:"active"}`, …). The server holds a conversation: greeting →
+listen → the agent's reply → listen … While the agent thinks the call screen
+shows 「Hermes 思考中…」. Tapping a Hermes entry in Recents dials Hermes again;
+an Agent Call (「agentcall」) entry or anything unknown calls back the missed
+calls. Siri: 「嘿 Siri，用 Agent Call 打給 Hermes」 is handled in the app
+(SiriKit `INStartCallIntent`, no extension); the app asks for Siri permission
+once agents exist and registers their names as Siri vocabulary. The Siri
+capability is in the entitlements; automatic signing adds it to the App ID.
+
 Missed-call notifications: iOS posts none for VoIP calls, so the app posts a
 local one when a ringing call ends unanswered — local ring timeout, CallKit
 refusing it (Focus), or the server's `ring_cancel{reason:"timeout"}`; never
@@ -348,6 +363,27 @@ Missed-call notifications:
       notifications disappear, badge and the home-screen tag go to 0.
 - [ ] Swipe a notification away in Notification Center, open the app: the
       count and badge follow.
+
+Calling an agent (needs `agents:` in the server config):
+
+- [ ] The home screen shows 「打給 agent」 with one button per agent; with no
+      agents configured the section is hidden. Pull down: the list refreshes
+      (log `agents: hermes, …`). Server down: the last list stays.
+- [ ] 「打給 Hermes」: outgoing call 「Hermes」, the call screen title is Hermes,
+      the server greets, you speak, 「Hermes 思考中…」 with 登登登登, then the
+      reply; this repeats until you hang up or say goodbye. Log:
+      `dial hermes …: requesting CXStartCallAction`, `POST …/dial → HTTP 201`,
+      `→ {…"state":"active","type":"hello"}`.
+- [ ] Phone › Recents shows 「Hermes」; tapping it opens the app and calls Hermes
+      again (log `INStartCallIntent from Recents/Siri (handle Hermes)`).
+- [ ] An Agent Call / 回撥 entry in Recents still starts a callback.
+- [ ] 「嘿 Siri，用 Agent Call 打給 Hermes」: first time, allow Siri for the app;
+      Siri hands over to the app and the call to Hermes starts. A name that is
+      not an agent: Siri says the app cannot call it.
+- [ ] Remove the agent on the server, then tap its old button before
+      refreshing: 「找不到這個 agent」. During another call: 「目前有通話進行中」.
+- [ ] A finished dial does not clear missed-call notifications (only a
+      completed callback does).
 
 Callback:
 

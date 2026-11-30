@@ -40,9 +40,12 @@ enum CallActivity: Equatable {
         self == .playing ? .waiting : self
     }
 
-    /// Label shown on the call screen: 連線中 until the audio is up.
-    static func label(phase: ActiveCall.Phase, activity: CallActivity) -> String {
-        phase == .active ? activity.label : L10n.activityConnecting
+    /// Label shown on the call screen: 連線中 until the audio is up. With an
+    /// agent on the line, processing reads 「{name} 思考中…」.
+    static func label(phase: ActiveCall.Phase, activity: CallActivity, agentName: String? = nil) -> String {
+        guard phase == .active else { return L10n.activityConnecting }
+        if activity == .processing, let agentName, !agentName.isEmpty { return L10n.agentThinking(agentName) }
+        return activity.label
     }
 }
 
@@ -57,8 +60,10 @@ struct CallSnapshot: Equatable {
     /// When the audio came up (start of the elapsed-time counter).
     var connectedAt: Date?
     var muted: Bool
+    /// Set for a call to an agent (dial).
+    var agentName: String? = nil
 
-    var stateLabel: String { CallActivity.label(phase: phase, activity: activity) }
+    var stateLabel: String { CallActivity.label(phase: phase, activity: activity, agentName: agentName) }
 
     /// "0:07", "12:34", "1:02:03"; empty before the audio is up.
     static func elapsedText(from start: Date?, to now: Date) -> String {
@@ -79,7 +84,64 @@ struct CallSnapshot: Equatable {
     }
 }
 
-// MARK: - Callback sessions (media-protocol.md, "Callback sessions")
+// MARK: - Phone-started sessions (media-protocol.md, "Phone-started sessions (callback, dial)")
+
+/// What a phone-started (outgoing) call is.
+enum OutgoingKind: Equatable {
+    /// Call back the missed calls (POST /callback).
+    case callback
+    /// Call an agent such as Hermes (POST /dial).
+    case dial(Agent)
+
+    /// CallKit handle: what iPhone Recents stores and hands back on a tap.
+    var handle: String {
+        switch self {
+        case .callback: return CallPush.callbackHandle
+        case .dial(let agent): return agent.name
+        }
+    }
+
+    var callerName: String {
+        switch self {
+        case .callback: return L10n.callbackCallerName
+        case .dial(let agent): return agent.name
+        }
+    }
+
+    var agentName: String? {
+        if case .dial(let agent) = self { return agent.name }
+        return nil
+    }
+
+    var mode: String {
+        switch self {
+        case .callback: return "callback"
+        case .dial: return "inbound"
+        }
+    }
+
+    var logName: String {
+        switch self {
+        case .callback: return "callback"
+        case .dial(let agent): return "dial \(agent.id)"
+        }
+    }
+
+    /// Short zh-TW text for the home screen when the session cannot start.
+    func failureMessage(_ detail: String) -> String {
+        switch self {
+        case .callback: return L10n.callbackFailed(detail)
+        case .dial: return L10n.dialFailed(detail)
+        }
+    }
+
+    var socketFailureMessage: String {
+        switch self {
+        case .callback: return L10n.callbackSocketFailed
+        case .dial: return L10n.dialSocketFailed
+        }
+    }
+}
 
 enum CallbackError: LocalizedError, Equatable {
     case invalidResponse(String)
@@ -95,39 +157,57 @@ extension CallPush {
     /// CallKit handle of callback calls; also what Recents stores for them.
     static let callbackHandle = "agentcall"
 
-    /// Descriptor of a callback before the server has answered the POST.
-    /// Never used to connect: `connectMedia` waits for `callback(_:)`.
-    static var pendingCallback: CallPush {
+    /// Descriptor of a phone-started call before the server answered the
+    /// POST. Never used to connect: `connectMedia` waits for the real one.
+    static func pendingOutgoing(_ kind: OutgoingKind) -> CallPush {
         CallPush(
-            callID: "", attempt: 1, callerName: L10n.callbackCallerName, handle: callbackHandle,
-            handleType: .generic, mode: "callback", priority: "normal", ringTimeout: defaultRingTimeout,
+            callID: "", attempt: 1, callerName: kind.callerName, handle: kind.handle,
+            handleType: .generic, mode: kind.mode, priority: "normal", ringTimeout: defaultRingTimeout,
             alarmAt: nil, wsURL: URL(string: "wss://pending.invalid/")!, callToken: ""
         )
     }
 
-    /// The push-like descriptor of a callback session, so the media pipeline
-    /// is shared with pushed calls.
-    static func callback(_ response: APIClient.CallbackResponse) throws -> CallPush {
-        guard !response.callID.isEmpty else { throw CallbackError.invalidResponse("call_id") }
-        guard let url = URL(string: response.wsURL), let scheme = url.scheme?.lowercased(),
+    static var pendingCallback: CallPush { pendingOutgoing(.callback) }
+
+    /// The push-like descriptor of a phone-started session, so the media
+    /// pipeline is shared with pushed calls.
+    static func outgoing(_ kind: OutgoingKind, callID: String, wsURL: String, callToken: String) throws -> CallPush {
+        guard !callID.isEmpty else { throw CallbackError.invalidResponse("call_id") }
+        guard let url = URL(string: wsURL), let scheme = url.scheme?.lowercased(),
               scheme == "ws" || scheme == "wss", url.host?.isEmpty == false
         else { throw CallbackError.invalidResponse("ws_url") }
-        guard !response.callToken.isEmpty else { throw CallbackError.invalidResponse("call_token") }
-        var push = pendingCallback
-        push.callID = response.callID
+        guard !callToken.isEmpty else { throw CallbackError.invalidResponse("call_token") }
+        var push = pendingOutgoing(kind)
+        push.callID = callID
         push.wsURL = url
-        push.callToken = response.callToken
+        push.callToken = callToken
         return push
+    }
+
+    static func callback(_ response: APIClient.CallbackResponse) throws -> CallPush {
+        try outgoing(.callback, callID: response.callID, wsURL: response.wsURL, callToken: response.callToken)
+    }
+
+    /// The server's display name wins over the cached one.
+    static func dial(_ response: APIClient.DialResponse, agent: Agent) throws -> CallPush {
+        let name = response.agent.isEmpty ? agent.name : response.agent
+        return try outgoing(.dial(Agent(id: agent.id, name: name)), callID: response.callID,
+                            wsURL: response.wsURL, callToken: response.callToken)
     }
 }
 
 extension CallManager {
-    /// Short zh-TW text for the home screen when a callback cannot start.
-    static func callbackErrorMessage(_ error: Error) -> String {
+    /// Short zh-TW text for the home screen when a phone-started call cannot start.
+    static func outgoingErrorMessage(_ error: Error, kind: OutgoingKind) -> String {
         if let api = error as? APIClient.APIError {
             if api.status == 409 || api.code == "device_busy" { return L10n.callbackBusy }
-            return L10n.callbackFailed(api.localizedDescription)
+            if api.code == "agent_not_found" { return L10n.agentNotFound }
+            return kind.failureMessage(api.localizedDescription)
         }
-        return L10n.callbackFailed(error.localizedDescription)
+        return kind.failureMessage(error.localizedDescription)
+    }
+
+    static func callbackErrorMessage(_ error: Error) -> String {
+        outgoingErrorMessage(error, kind: .callback)
     }
 }

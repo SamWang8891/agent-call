@@ -228,35 +228,41 @@ final class CallManager: NSObject, ObservableObject {
         media.connect()
     }
 
-    // MARK: - Callback (media-protocol.md, "Callback sessions")
+    // MARK: - Phone-started calls (media-protocol.md, "Phone-started sessions (callback, dial)")
 
-    /// Starts an outgoing CallKit call for a callback session. `fetch` does
-    /// POST /v1/devices/{id}/callback once CallKit has performed the start
-    /// action; `onFailure` gets a short zh-TW message for the home screen.
+    /// Starts an outgoing CallKit call for a callback session.
     func startCallback(fetch: @escaping ActiveCall.CallbackFetch, onFailure: @escaping (String) -> Void) {
+        startOutgoing(.callback, fetch: fetch, onFailure: onFailure)
+    }
+
+    /// Starts an outgoing CallKit call (callback or dial). The handle and
+    /// caller name are what iPhone Recents shows ("Hermes" for a dial). `fetch`
+    /// does the POST (/callback or /dial) once CallKit has performed the start
+    /// action; `onFailure` gets a short zh-TW message for the home screen.
+    func startOutgoing(_ kind: OutgoingKind, fetch: @escaping ActiveCall.CallbackFetch, onFailure: @escaping (String) -> Void) {
         guard calls.isEmpty else {
-            Log.warn(.call, "callback refused: a call is already running")
+            Log.warn(.call, "\(kind.logName) refused: a call is already running")
             onFailure(L10n.callbackBusy)
             return
         }
         let uuid = UUID()
-        let call = ActiveCall(uuid: uuid, push: .pendingCallback, simulated: false, outgoing: true)
+        let call = ActiveCall(uuid: uuid, push: .pendingOutgoing(kind), simulated: false, kind: kind)
         call.callbackFetch = fetch
         call.onFailure = onFailure
         calls[uuid] = call
         publishState()
-        let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: CallPush.callbackHandle))
+        let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: kind.handle))
         action.isVideo = false
-        Log.info(.call, "callback \(call.shortID): requesting CXStartCallAction")
+        Log.info(.call, "\(kind.logName) \(call.shortID): requesting CXStartCallAction")
         controller.request(CXTransaction(action: action)) { [weak self] error in
             onMain {
                 guard let error else { return }
-                Log.error(.call, "callback \(call.shortID): start transaction failed: \(error.localizedDescription)")
+                Log.error(.call, "\(kind.logName) \(call.shortID): start transaction failed: \(error.localizedDescription)")
                 guard let self, self.calls[uuid] != nil else { return }
                 call.phase = .ended
                 self.calls[uuid] = nil
                 self.publishState()
-                onFailure(L10n.callbackFailed(error.localizedDescription))
+                onFailure(kind.failureMessage(error.localizedDescription))
             }
         }
     }
@@ -268,12 +274,12 @@ final class CallManager: NSObject, ObservableObject {
         }
         switch result {
         case .failure(let error):
-            Log.error(.call, "callback \(call.shortID): POST /callback failed: \(error.localizedDescription)")
+            Log.error(.call, "\(call.logName) \(call.shortID): POST failed: \(error.localizedDescription)")
             provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
-            call.onFailure?(Self.callbackErrorMessage(error))
+            call.onFailure?(Self.outgoingErrorMessage(error, kind: call.outgoingKind ?? .callback))
             finish(call, sending: nil)
         case .success(let push):
-            Log.info(.call, "callback \(call.shortID): session \(push.callID); connecting")
+            Log.info(.call, "\(call.logName) \(call.shortID): session \(push.callID); connecting")
             call.push = push
             connectMedia(call)
             sendAnsweredIfReady(call)
@@ -379,7 +385,7 @@ final class CallManager: NSObject, ObservableObject {
 
         case .hangup(let reason):
             Log.info(.call, "hangup (\(reason ?? "-")): ending \(call.shortID)")
-            if call.outgoing && reason == "completed" {
+            if call.outgoingKind == .callback && reason == "completed" {
                 // The callback session went through every missed call.
                 missed.clearAllMissed()
             }
@@ -597,12 +603,13 @@ extension CallManager: CXProviderDelegate {
             action.fail()
             return
         }
-        Log.info(.call, "callback \(call.shortID): start action")
+        Log.info(.call, "\(call.logName) \(call.shortID): start action")
         configureAudioSession()
         provider.reportOutgoingCall(with: call.uuid, startedConnectingAt: Date())
         action.fulfill()
         // Name shown in the call UI and in Recents.
-        provider.reportCall(with: call.uuid, updated: Self.callUpdate(callerName: L10n.callbackCallerName, handle: CallPush.callbackHandle, type: .generic, dtmf: true))
+        let kind = call.outgoingKind ?? .callback
+        provider.reportCall(with: call.uuid, updated: Self.callUpdate(callerName: kind.callerName, handle: kind.handle, type: .generic, dtmf: true))
         let uuid = call.uuid
         call.activationTimer = OneShotTimer(after: Self.outgoingActivationTimeout) { [weak self] in
             self?.activationTimedOut(uuid)
@@ -707,7 +714,7 @@ extension CallManager: CXProviderDelegate {
         call.connectedAt = Date()
         if call.outgoing {
             // The callback socket may still be on its way; answered follows hello.
-            Log.info(.call, "callback \(call.shortID) audio up")
+            Log.info(.call, "\(call.logName) \(call.shortID) audio up")
             sendAnsweredIfReady(call)
         } else if call.simulated {
             Log.info(.call, "simulated call \(call.shortID) active; playing the done earcon")
@@ -747,16 +754,16 @@ extension CallManager: MediaSessionDelegate {
         guard let call = call(for: session), call.outgoing, !call.connectedReported else { return }
         call.connectedReported = true
         provider.reportOutgoingCall(with: call.uuid, connectedAt: Date())
-        Log.info(.call, "callback \(call.shortID): connected")
+        Log.info(.call, "\(call.logName) \(call.shortID): connected")
     }
 
     func mediaSession(_ session: MediaSession, didFail reason: String) {
         guard let call = call(for: session) else { return }
         call.media = nil
         if call.outgoing {
-            Log.error(.call, "callback \(call.shortID) media failed (\(reason)); ending call")
+            Log.error(.call, "\(call.logName) \(call.shortID) media failed (\(reason)); ending call")
             provider.reportCall(with: call.uuid, endedAt: Date(), reason: .failed)
-            call.onFailure?(L10n.callbackSocketFailed)
+            call.onFailure?((call.outgoingKind ?? .callback).socketFailureMessage)
             finish(call, sending: nil)
             return
         }

@@ -33,6 +33,10 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>INIntentsSupported</key>
+	<array>
+		<string>INStartCallIntent</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -48,6 +52,8 @@
 	<string>連線到區域網路上的 Agent Call 伺服器。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>接聽 Agent Call 來電後，需要麥克風把你的回答傳回伺服器。</string>
+	<key>NSSiriUsageDescription</key>
+	<string>讓你可以說「嘿 Siri，用 Agent Call 打給 Hermes」來打給 agent。</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>

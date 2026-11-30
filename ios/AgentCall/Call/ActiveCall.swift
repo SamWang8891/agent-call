@@ -54,8 +54,9 @@ final class ActiveCall {
     var push: CallPush
     /// Debug "simulate incoming call": no server, no WebSocket.
     let simulated: Bool
-    /// Callback started by the user (CXStartCallAction) instead of a push.
-    let outgoing: Bool
+    /// Set for a phone-started call (callback or dial) instead of a push.
+    let outgoingKind: OutgoingKind?
+    var outgoing: Bool { outgoingKind != nil }
     let createdAt = Date()
 
     var phase: Phase
@@ -81,19 +82,23 @@ final class ActiveCall {
     var beepFallback: OneShotTimer?
     var listenGuard: OneShotTimer?
 
-    init(uuid: UUID, push: CallPush, simulated: Bool, outgoing: Bool = false) {
+    init(uuid: UUID, push: CallPush, simulated: Bool, outgoing: Bool = false, kind: OutgoingKind? = nil) {
         self.uuid = uuid
         self.push = push
         self.simulated = simulated
-        self.outgoing = outgoing
-        phase = outgoing ? .connecting : .ringing
+        outgoingKind = kind ?? (outgoing ? .callback : nil)
+        phase = outgoingKind == nil ? .ringing : .connecting
     }
 
     var shortID: String { String(uuid.uuidString.prefix(8)) }
 
+    /// "callback", "dial hermes" or "call" for log lines.
+    var logName: String { outgoingKind?.logName ?? "call" }
+
     var snapshot: CallSnapshot {
         CallSnapshot(uuid: uuid, callerName: push.callerName, outgoing: outgoing, simulated: simulated,
-                     phase: phase, activity: activity, connectedAt: connectedAt, muted: muted)
+                     phase: phase, activity: activity, connectedAt: connectedAt, muted: muted,
+                     agentName: outgoingKind?.agentName == nil ? nil : push.callerName)
     }
 
     func cancelTimers() {

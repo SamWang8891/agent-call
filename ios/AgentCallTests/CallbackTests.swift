@@ -7,12 +7,14 @@ final class StubURLProtocol: URLProtocol {
     static var status = 201
     static var body = Data()
     static var lastRequest: URLRequest?
+    static var lastBody: Data?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         Self.lastRequest = request
+        Self.lastBody = request.httpBody ?? Self.read(request.httpBodyStream)
         let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -21,6 +23,21 @@ final class StubURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    /// URLSession hands the body to protocols as a stream.
+    private static func read(_ stream: InputStream?) -> Data? {
+        guard let stream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buffer, maxLength: buffer.count)
+            if n <= 0 { break }
+            data.append(buffer, count: n)
+        }
+        return data
+    }
 }
 
 /// Callback sessions: POST /v1/devices/{id}/callback and the media sequence.
@@ -29,13 +46,14 @@ final class CallbackTests: XCTestCase {
         CallManager.shared.endAllCallsForTesting()
     }
 
-    private let creds = DeviceCredentials(serverURL: "https://agentcall.example.com", deviceID: "d_01JD8Y2K3M4N5P6Q7R8S9T0V1W",
+    let creds = DeviceCredentials(serverURL: "https://agentcall.example.com", deviceID: "d_01JD8Y2K3M4N5P6Q7R8S9T0V1W",
                                           deviceSecret: "s3cret", name: "sam-iphone")
 
-    private func stubbedClient(status: Int, json: String) -> APIClient {
+    func stubbedClient(status: Int, json: String) -> APIClient {
         StubURLProtocol.status = status
         StubURLProtocol.body = Data(json.utf8)
         StubURLProtocol.lastRequest = nil
+        StubURLProtocol.lastBody = nil
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         return APIClient(session: URLSession(configuration: config))

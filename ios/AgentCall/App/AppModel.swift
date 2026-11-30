@@ -105,10 +105,73 @@ final class AppModel: ObservableObject {
 
     /// Tap on an Agent Call entry in iPhone Recents (INStartCallIntent, or
     /// the older INStartAudioCallIntent).
+    /// Recents entries of a dial carry the agent's name as handle; Siri
+    /// passes the spoken name. Anything else calls back the missed calls.
     func handleStartCallActivity(_ activity: NSUserActivity) {
-        let handle = (activity.interaction?.intent as? INStartCallIntent)?.contacts?.first?.personHandle?.value
-        Log.info(.app, "\(activity.activityType) from Recents (handle \(handle ?? "-"))")
-        startCallback(source: "Recents")
+        let intent = activity.interaction?.intent as? INStartCallIntent
+        let handle = intent?.contacts?.first?.personHandle?.value
+        Log.info(.app, "\(activity.activityType) from Recents/Siri (handle \(handle ?? "-"))")
+        switch IntentRouting.target(for: intent, agents: agents) {
+        case .agent(let agent): dial(agent, source: "Recents/Siri")
+        case .callback: startCallback(source: "Recents")
+        }
+    }
+
+    // MARK: - Agents (dial)
+
+    /// Agents the user can call; last list is cached for Siri and Recents.
+    @Published private(set) var agents: [Agent] = AgentCache.load()
+    /// Result of the last dial attempt, shown under the agent buttons.
+    @Published var agentMessage: String?
+
+    /// GET /v1/devices/{id}/agents (launch, foreground, pull-to-refresh).
+    /// Keeps the cached list when the server is unreachable.
+    func refreshAgents() async {
+        guard let creds = credentials else { return }
+        do {
+            let list = try await api.agents(creds)
+            if list != agents { Log.info(.net, "agents: \(list.map(\.id).joined(separator: ", "))") }
+            agents = list
+            AgentCache.save(list)
+            updateSiri(for: list)
+        } catch {
+            Log.warn(.net, "agents refresh failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Calls an agent: same outgoing flow as a callback, POST /dial instead.
+    func dial(_ agent: Agent, source: String) {
+        Log.info(.app, "dial \(agent.id) requested from \(source)")
+        guard let creds = credentials else {
+            agentMessage = L10n.errorNotPaired
+            return
+        }
+        agentMessage = L10n.dialStarting(agent.name)
+        let api = self.api
+        CallManager.shared.startOutgoing(.dial(agent), fetch: { done in
+            Task { @MainActor in
+                do {
+                    let response = try await api.dial(creds, agent: agent.id)
+                    Log.info(.net, "dial session \(response.callID) with \(response.agent)")
+                    AppModel.shared.agentMessage = nil
+                    done(Result { try CallPush.dial(response, agent: agent) })
+                } catch {
+                    done(.failure(error))
+                }
+            }
+        }, onFailure: { [weak self] message in
+            self?.agentMessage = message
+        })
+    }
+
+    /// Siri learns the agent names; permission is asked once there is an agent.
+    private func updateSiri(for agents: [Agent]) {
+        guard !AppInfo.isRunningTests else { return }
+        INVocabulary.shared().setVocabularyStrings(NSOrderedSet(array: agents.map(\.name)), of: .contactName)
+        guard !agents.isEmpty, INPreferences.siriAuthorizationStatus() == .notDetermined else { return }
+        INPreferences.requestSiriAuthorization { status in
+            Log.info(.app, "Siri authorization: \(status.rawValue)")
+        }
     }
 
     // MARK: - Ringtone
@@ -225,6 +288,7 @@ final class AppModel: ObservableObject {
                                           deviceSecret: response.deviceSecret, name: response.name)
             try store.save(creds)
             credentials = creds
+            Task { await refreshAgents() }
             deviceInfo = nil
             settings.lastSyncedToken = token
             pairCode = ""
@@ -256,6 +320,8 @@ final class AppModel: ObservableObject {
             Log.error(.app, "clearing credentials failed: \(error)")
         }
         credentials = nil
+        agents = []
+        AgentCache.save([])
         deviceInfo = nil
         settings.lastSyncedToken = nil
         message = L10n.forgetPairingDone

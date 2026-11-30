@@ -143,6 +143,16 @@ enum L10n {
     static let routeAirPlay = "AirPlay"
     static let routeCar = "車用音響"
 
+    // MARK: - Calling an agent (dial)
+    static let agentsSection = "打給 agent"
+    static func dialButton(_ name: String) -> String { "打給 \(name)" }
+    static func agentThinking(_ name: String) -> String { "\(name) 思考中…" }
+    static let agentNotFound = "找不到這個 agent"
+    static func dialStarting(_ name: String) -> String { "正在打給 \(name)…" }
+    static func dialFailed(_ detail: String) -> String { "撥號失敗：\(detail)" }
+    static let dialSocketFailed = "撥號失敗：連不上語音連線"
+    static let agentsFooter = "下拉可以重新整理清單。也可以在「最近通話」點 agent 的紀錄，或說「嘿 Siri，用 Agent Call 打給 Hermes」。"
+
     // MARK: - Missed-call notifications
     static let missedTitle = "未接來電"
     static let missedBodyFallback = "點一下回撥"
@@ -183,6 +193,7 @@ enum L10n {
         case "unauthorized": return "裝置憑證無效，請重新配對"
         case "device_not_found", "not_found": return "伺服器找不到這台裝置，請重新配對"
         case "device_busy": return callbackBusy
+        case "agent_not_found": return agentNotFound
         case "rate_limited": return "太頻繁了，請稍後再試"
         case "invalid_request": return "請求格式不正確：\(serverMessage ?? "")"
         case "internal": return "伺服器內部錯誤"

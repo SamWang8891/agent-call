@@ -88,11 +88,18 @@ targets:
         NSUserActivityTypes:
           - INStartCallIntent
           - INStartAudioCallIntent
+        # In-app SiriKit handling (AppDelegate.application(_:handlerFor:)).
+        INIntentsSupported:
+          - INStartCallIntent
+        NSSiriUsageDescription: 讓你可以說「嘿 Siri，用 Agent Call 打給 Hermes」來打給 agent。
     entitlements:
       path: AgentCall/AgentCall.entitlements
       properties:
         # Xcode rewrites this to "production" when exporting for TestFlight / Ad Hoc.
         aps-environment: development
+        # SiriKit (INStartCallIntent). Automatic signing adds the Siri
+        # capability to the App ID on the next device build.
+        com.apple.developer.siri: true
 
   AgentCallTests:
     type: bundle.unit-test

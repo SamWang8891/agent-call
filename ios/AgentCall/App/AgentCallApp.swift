@@ -1,3 +1,4 @@
+import Intents
 import SwiftUI
 import UIKit
 
@@ -29,11 +30,17 @@ struct AgentCallApp: App {
             MissedCallNotifier.shared.refreshAuthorization()
             MissedCallNotifier.shared.refreshCount()
             Task { await model.syncTokenIfNeeded() }
+            Task { await model.refreshAgents() }
         }
     }
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// In-app SiriKit handling for 「用 Agent Call 打給 Hermes」.
+    func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
+        intent is INStartCallIntent ? StartCallIntentHandler() : nil
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Log.info(.app, "launch: v\(AppInfo.version) (\(AppInfo.build)), APNs \(AppInfo.apnsEnvironment), state=\(application.applicationState.rawValue)")
         // Notification delegate + category before any response is delivered

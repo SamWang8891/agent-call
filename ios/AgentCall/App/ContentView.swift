@@ -19,6 +19,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 callbackSection
+                agentsSection
                 statusSection
                 actionSection
                 pairingSection
@@ -26,6 +27,8 @@ struct ContentView: View {
                 debugSection
             }
             .navigationTitle(L10n.appTitle)
+            .refreshable { await model.refreshAgents() }
+            .task { await model.refreshAgents() }
             .sheet(isPresented: $model.showPairing) {
                 PairingView()
             }
@@ -66,6 +69,33 @@ struct ContentView: View {
     }
 
     // MARK: - Sections
+
+    /// One big button per agent; hidden when the server lists none.
+    @ViewBuilder private var agentsSection: some View {
+        if !model.agents.isEmpty {
+            Section {
+                ForEach(model.agents) { agent in
+                    Button {
+                        model.dial(agent, source: "home screen")
+                    } label: {
+                        Label(L10n.dialButton(agent.name), systemImage: "phone.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                    .disabled(calls.current != nil)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                }
+            } header: {
+                Text(L10n.agentsSection)
+            } footer: {
+                Text(model.agentMessage ?? L10n.agentsFooter)
+            }
+        }
+    }
 
     private var callbackSection: some View {
         Section {

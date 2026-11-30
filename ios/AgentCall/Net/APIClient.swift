@@ -1,5 +1,13 @@
 import Foundation
 
+/// An agent the user can call (`GET /v1/devices/{id}/agents`).
+struct Agent: Codable, Equatable, Hashable, Identifiable {
+    /// Stable id, sent to `/dial`.
+    var id: String
+    /// Display name; also what Siri and iPhone Recents call it.
+    var name: String
+}
+
 /// Device-side REST calls (api/openapi.yaml, tag `devices`).
 struct APIClient {
     var session: URLSession = .shared
@@ -88,6 +96,31 @@ struct APIClient {
         }
     }
 
+    struct AgentsResponse: Decodable {
+        var agents: [Agent]
+    }
+
+    struct DialRequest: Encodable, Equatable {
+        /// Agent id (the display name is accepted too).
+        var agent: String
+    }
+
+    /// `POST /v1/devices/{id}/dial` → where to connect for the agent session.
+    struct DialResponse: Decodable, Equatable {
+        var callID: String
+        var wsURL: String
+        var callToken: String
+        /// Display name of the agent.
+        var agent: String
+
+        enum CodingKeys: String, CodingKey {
+            case callID = "call_id"
+            case wsURL = "ws_url"
+            case callToken = "call_token"
+            case agent
+        }
+    }
+
     struct DeviceInfo: Decodable, Equatable {
         var id: String
         var name: String
@@ -143,6 +176,18 @@ struct APIClient {
     /// media-protocol.md, "Callback sessions".
     func callback(_ creds: DeviceCredentials) async throws -> CallbackResponse {
         try await send("POST", server: try server(creds), path: "v1/devices/\(creds.deviceID)/callback", secret: creds.deviceSecret, body: Optional<Empty>.none)
+    }
+
+    /// GET /v1/devices/{id}/agents (device secret).
+    func agents(_ creds: DeviceCredentials) async throws -> [Agent] {
+        let response: AgentsResponse = try await send("GET", server: try server(creds), path: "v1/devices/\(creds.deviceID)/agents", secret: creds.deviceSecret, body: Optional<Empty>.none)
+        return response.agents
+    }
+
+    /// POST /v1/devices/{id}/dial {agent} (device secret).
+    /// media-protocol.md, "Phone-started sessions (callback, dial)".
+    func dial(_ creds: DeviceCredentials, agent: String) async throws -> DialResponse {
+        try await send("POST", server: try server(creds), path: "v1/devices/\(creds.deviceID)/dial", secret: creds.deviceSecret, body: DialRequest(agent: agent))
     }
 
     // MARK: - Plumbing
