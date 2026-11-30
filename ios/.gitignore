@@ -1,0 +1,2 @@
+# Per-developer build overrides (bundle ID, team); see docs/ios-setup.md.
+Config/Local.xcconfig

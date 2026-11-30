@@ -19,6 +19,8 @@
 #                        sample-exact length, starts/ends at zero → seamless loop
 #   done.caf             two short rising tones
 #   error.caf            two short falling tones
+#   silence.caf          0.5 s of silence: CallKit ringtone of the unit-test
+#                        host, so simulator test runs make no sound
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -102,3 +104,6 @@ synth done 0.32 "$DONE_EXPR"
 # B4 then E4 (falling).
 ERROR_EXPR="$(tone 493.88 0.00 0.15 0.6 0.005 0.03)+$(tone 329.63 0.19 0.23 0.6 0.005 0.06)"
 synth error 0.46 "$ERROR_EXPR"
+
+# --- silence.caf -----------------------------------------------------------
+synth silence 0.5 "0"
