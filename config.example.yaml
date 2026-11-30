@@ -57,12 +57,14 @@ stt:
   hallucination_blocklist: ["謝謝觀看", "謝謝收看", "字幕由Amara.org社區提供", "請不吝點贊 訂閱 轉發 打賞支持明鏡與點點欄目"]
 
 tts:
-  default: local
+  default: edge
   providers:
-    local: { base_url: "http://speaches:8000/v1", model: "speaches-ai/Kokoro-82M-v1.0-ONNX", voice: "zf_xiaobei" }
-    # Optional Taiwanese-accent voice through openai-edge-tts (see docker-compose.yml):
-    # edge: { base_url: "http://openai-edge-tts:5050/v1", model: "tts-1", voice: "zh-TW-HsiaoChenNeural" }
+    # Taiwanese voice through the edge-tts service in docker-compose.yml (tools/edge-tts, needs internet).
+    edge:   { base_url: "http://edge-tts:5050/v1", model: "tts-1", voice: "zh-TW-HsiaoChenNeural", api_key_env: EDGE_TTS_API_KEY }
+    # Paid but steady alternative:
     # openai: { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini-tts", voice: "alloy", api_key_env: OPENAI_API_KEY }
+    # Note: speaches' Kokoro cannot speak Chinese at the moment (its espeak backend rejects "zh").
+    # Providers that only return WAV can set `format: wav`.
 
 escalation:
   alarmkit: true            # M0 (2026-12-01): scheduled from the push handler, rings on time in silent mode + Sleep
@@ -124,7 +126,7 @@ agents:
   - id: hermes
     name: Hermes                       # shown in the app, Recents and Siri
     kind: openai_chat                  # openai_chat (Hermes API server, any OpenAI-compatible chat) | webhook
-    base_url: "http://127.0.0.1:8642/v1"
+    base_url: "http://host.docker.internal:8642/v1"   # Hermes on the same host; outside Docker: http://127.0.0.1:8642/v1
     api_key_env: HERMES_API_KEY
     # model: hermes-agent
     # Per-agent overrides of agent_defaults: system_prompt, greeting, thinking, thinking_after_s,

@@ -93,6 +93,7 @@ type Provider struct {
 	APIKey    string `yaml:"api_key"`
 	APIKeyEnv string `yaml:"api_key_env"`
 	TimeoutS  int    `yaml:"timeout_s"`
+	Format    string `yaml:"format"` // TTS: "wav" to ask for WAV instead of raw PCM
 }
 
 // ResolvedAPIKey returns the inline key or the one from APIKeyEnv.

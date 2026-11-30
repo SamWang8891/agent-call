@@ -96,7 +96,7 @@ func New(cfg *config.Config, opt Options) (*App, error) {
 
 	ttsMap := map[string]tts.Synthesizer{}
 	for name, p := range cfg.TTS.Providers {
-		c := tts.New(tts.Provider{Name: name, BaseURL: p.BaseURL, Model: p.Model, Voice: p.Voice, APIKey: p.ResolvedAPIKey(), Timeout: p.Timeout(), FFmpegPath: cfg.FFmpegPath}, nil)
+		c := tts.New(tts.Provider{Name: name, BaseURL: p.BaseURL, Model: p.Model, Voice: p.Voice, APIKey: p.ResolvedAPIKey(), Timeout: p.Timeout(), FFmpegPath: cfg.FFmpegPath, Format: p.Format}, nil)
 		if cfg.Storage.TTSCacheDir != "" {
 			ttsMap[name] = tts.NewCache(c, filepath.Join(cfg.Storage.TTSCacheDir, name))
 		} else {

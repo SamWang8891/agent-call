@@ -1,32 +1,42 @@
-# agentcall + local STT/TTS. Image names, tags and model downloads for speaches
-# follow its docs (https://github.com/speaches-ai/speaches) — check them when deploying.
+# Agent Call + local STT (speaches) + Taiwanese TTS (tools/edge-tts).
+# Setup: docs/deploy.md. Every port is bound to 127.0.0.1: the phone reaches
+# agentcall through your HTTPS reverse proxy / tunnel (docs/deploy.md §5).
 services:
   agentcall:
     build:
       context: ./server
     restart: unless-stopped
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]   # LAN-only setup without a proxy: "8080:8080"
     env_file: .env
     volumes:
       - ./config.yaml:/etc/agentcall/config.yaml:ro
       - ./secrets:/secrets:ro
       - agentcall-data:/data
-    depends_on: [speaches]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach Hermes' API server on the host
+    depends_on: [speaches, edge-tts]
 
   speaches:
-    # CPU build (production runs on CPU). With an NVIDIA GPU use :latest-cuda and add
+    # CPU build. With an NVIDIA GPU use :latest-cuda and add
     # deploy.resources.reservations.devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
     image: ghcr.io/speaches-ai/speaches:latest-cpu
     restart: unless-stopped
+    ports: ["127.0.0.1:8000:8000"]   # local only, for downloading models
     volumes:
       - hf-cache:/home/ubuntu/.cache/huggingface/hub
     # Download the STT model once after the first start:
-    #   docker compose exec speaches curl -X POST localhost:8000/v1/models/Systran/faster-whisper-small
+    #   curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small
 
-  # Optional Taiwanese-accent TTS (enable the `edge` provider in config.yaml):
-  # openai-edge-tts:
-  #   image: travisvn/openai-edge-tts:latest
-  #   restart: unless-stopped
+  edge-tts:
+    # OpenAI-compatible wrapper around Microsoft Edge's online voices (free, needs
+    # internet): Taiwanese voices such as zh-TW-HsiaoChenNeural. If speech starts
+    # failing with 403, Microsoft changed something: docker compose build --pull edge-tts
+    build:
+      context: ./tools/edge-tts
+    restart: unless-stopped
+    environment:
+      API_KEY: ${EDGE_TTS_API_KEY:-agentcall-local}
+    ports: ["127.0.0.1:5050:5050"]   # local only
 
 volumes:
   agentcall-data: {}

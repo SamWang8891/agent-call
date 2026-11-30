@@ -36,6 +36,9 @@ type Provider struct {
 	APIKey     string        // sent as a Bearer token when not empty
 	Timeout    time.Duration // per Synthesize call; default 60 s
 	FFmpegPath string        // "" = "ffmpeg" from PATH
+	// Format "wav" asks for WAV from the start (its header carries the sample
+	// rate); "" or "pcm" asks for raw 24 kHz PCM and falls back to WAV.
+	Format string
 }
 
 // Synthesizer turns text into 24 kHz s16le mono PCM.
@@ -75,7 +78,11 @@ func New(p Provider, hc *http.Client) *Client {
 	if p.Timeout <= 0 {
 		p.Timeout = DefaultTimeout
 	}
-	return &Client{p: p, hc: hc}
+	c := &Client{p: p, hc: hc}
+	if strings.EqualFold(p.Format, "wav") {
+		c.useWAV.Store(true)
+	}
+	return c
 }
 
 // Name returns the provider name.
