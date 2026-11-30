@@ -14,6 +14,7 @@ const (
 	ModeText     = "text"
 	ModeConverse = "converse"
 	ModeCallback = "callback" // a callback session (the user calls back missed calls)
+	ModeInbound  = "inbound"  // the user called an agent
 
 	PriorityNormal = "normal"
 	PriorityUrgent = "urgent"
@@ -314,6 +315,26 @@ type CallbackResponse struct {
 	WSURL     string `json:"ws_url"`
 	CallToken string `json:"call_token"`
 	Missed    int    `json:"missed"`
+}
+
+type DialRequest struct {
+	Agent string `json:"agent"`
+}
+
+type DialResponse struct {
+	CallID    string `json:"call_id"`
+	WSURL     string `json:"ws_url"`
+	CallToken string `json:"call_token"`
+	Agent     string `json:"agent"`
+}
+
+type AgentInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type AgentList struct {
+	Agents []AgentInfo `json:"agents"`
 }
 
 type HangupRequest struct {

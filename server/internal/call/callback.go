@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SamWang8891/agent-call/server/internal/auth"
 	"github.com/SamWang8891/agent-call/server/internal/config"
-	"github.com/SamWang8891/agent-call/server/internal/ids"
 	"github.com/SamWang8891/agent-call/server/internal/media"
 	"github.com/SamWang8891/agent-call/server/internal/model"
 	"github.com/SamWang8891/agent-call/server/internal/store"
@@ -20,62 +18,22 @@ import (
 // the missed calls they have not heard yet. The phone connects to the
 // returned ws_url itself (no push, no ringing).
 func (e *Engine) StartCallback(ctx context.Context, deviceID string) (*model.CallbackResponse, error) {
-	dev, err := e.d.Store.GetDevice(ctx, deviceID)
-	if err != nil {
-		return nil, apiErr(404, "device_not_found", "device %s not found", deviceID)
-	}
-	if len(e.cfg.ServerSecret) == 0 {
-		return nil, apiErr(500, "internal", "server secret is not configured")
-	}
 	cb := e.cfg.Callback
-	now := time.Now()
-	missed, err := e.d.Store.MissedForCallback(ctx, dev.ID, now.Add(-time.Duration(cb.WindowHours)*time.Hour), cb.MaxCalls)
+	missed, err := e.d.Store.MissedForCallback(ctx, deviceID, time.Now().Add(-time.Duration(cb.WindowHours)*time.Hour), cb.MaxCalls)
 	if err != nil {
 		return nil, apiErr(500, "internal", "%v", err)
 	}
-
-	callID := ids.New(ids.Call)
-	e.mu.Lock()
-	if busy, ok := e.byDevice[dev.ID]; ok {
-		e.mu.Unlock()
-		return nil, apiErr(409, "device_busy", "device %s already has call %s", dev.Name, busy)
-	}
-	e.byDevice[dev.ID] = callID
-	e.mu.Unlock()
-
 	of := make([]string, len(missed))
 	for i, m := range missed {
 		of[i] = m.ID
 	}
 	reqJSON, _ := json.Marshal(map[string]any{"callback_of": of})
-	req := model.CallRequest{Mode: model.ModeCallback, Priority: model.PriorityNormal, CallerName: "callback"}
-	r := newRun(e, callID, dev, "callback", req)
+	r, err := e.startPhoneSession(ctx, deviceID, model.ModeCallback, "callback", string(reqJSON))
+	if err != nil {
+		return nil, err
+	}
 	r.callback = missed
-	r.rec = &store.Call{
-		ID: callID, DeviceID: dev.ID, APIKeyName: "callback", CallerName: "callback", Mode: model.ModeCallback,
-		Priority: model.PriorityNormal, Status: model.StatusCreated, RequestJSON: string(reqJSON), CreatedAt: now,
-	}
-	if err := e.d.Store.InsertCall(ctx, r.rec); err != nil {
-		e.mu.Lock()
-		delete(e.byDevice, dev.ID)
-		e.mu.Unlock()
-		return nil, apiErr(500, "internal", "store call: %v", err)
-	}
-	r.sess = e.d.Hub.Open(callID)
-	e.mu.Lock()
-	e.calls[callID] = r
-	e.mu.Unlock()
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-		r.run(0)
-	}()
-	return &model.CallbackResponse{
-		CallID:    callID,
-		WSURL:     e.wsURL(callID),
-		CallToken: auth.MakeCallToken(e.cfg.ServerSecret, callID, dev.ID, now.Add(2*time.Hour)),
-		Missed:    len(missed),
-	}, nil
+	return &model.CallbackResponse{CallID: r.id, WSURL: e.wsURL(r.id), CallToken: r.token, Missed: len(missed)}, r.start()
 }
 
 func (e *Engine) wsURL(callID string) string {

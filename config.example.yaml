@@ -118,3 +118,27 @@ callback:
     - { from: "11:00", name: "中午" }
     - { from: "13:00", name: "下午" }
     - { from: "18:00", name: "晚上" }
+
+# Agents the user can call from the phone (「打給 Hermes」). See docs/hermes.md.
+agents:
+  - id: hermes
+    name: Hermes                       # shown in the app, Recents and Siri
+    kind: openai_chat                  # openai_chat (Hermes API server, any OpenAI-compatible chat) | webhook
+    base_url: "http://127.0.0.1:8642/v1"
+    api_key_env: HERMES_API_KEY
+    # model: hermes-agent
+    # Per-agent overrides of agent_defaults: system_prompt, greeting, thinking, thinking_after_s,
+    # timeout_s, goodbye_phrases, farewell, tts, voice, silence_ms, max_call_minutes
+
+agent_defaults:                        # texts may use {name}
+  greeting: "你好，我是{name}，請說。"
+  thinking: "我還在處理，請稍等一下。"  # said when the agent takes longer than thinking_after_s
+  thinking_after_s: 12
+  timeout_s: 120
+  timeout_message: "抱歉，{name}現在沒有回應，你可以再說一次。"
+  no_speech: "我沒聽到，請再說一次。"
+  goodbye_phrases: ["再見", "掰掰", "拜拜", "沒事了", "先這樣", "bye"]
+  farewell: "好，再見。"
+  silence_ms: 1000
+  max_call_minutes: 30
+  # system_prompt: tells the agent it is on the phone (short spoken answers, no markdown, [[hangup]] to end)

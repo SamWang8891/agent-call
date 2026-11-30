@@ -221,6 +221,24 @@ func (c *Client) Callback(ctx context.Context, deviceID string) (*model.Callback
 	return &out, nil
 }
 
+// Agents lists the agents the user can call.
+func (c *Client) Agents(ctx context.Context, deviceID string) ([]model.AgentInfo, error) {
+	var out model.AgentList
+	if err := c.do(ctx, http.MethodGet, c.devicePath(deviceID, "/agents"), nil, nil, &out, true); err != nil {
+		return nil, err
+	}
+	return out.Agents, nil
+}
+
+// Dial starts a call to an agent (the app's 「打給 Hermes」).
+func (c *Client) Dial(ctx context.Context, deviceID, agent string) (*model.DialResponse, error) {
+	var out model.DialResponse
+	if err := c.do(ctx, http.MethodPost, c.devicePath(deviceID, "/dial"), nil, model.DialRequest{Agent: agent}, &out, true); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) devicePath(deviceID, suffix string) string {
 	if deviceID == "" {
 		deviceID = c.deviceID

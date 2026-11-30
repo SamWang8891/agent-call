@@ -38,6 +38,8 @@ type Config struct {
 	Storage        Storage        `yaml:"storage"`
 	Messages       Messages       `yaml:"messages"`
 	Callback       Callback       `yaml:"callback"`
+	Agents         []Agent        `yaml:"agents"`
+	AgentDefaults  AgentDefaults  `yaml:"agent_defaults"`
 
 	// ServerSecret is resolved from ServerSecretEnv by Load.
 	ServerSecret []byte `yaml:"-"`
@@ -156,6 +158,55 @@ type Storage struct {
 	RetentionDays int    `yaml:"retention_days"`
 }
 
+// Agent is someone the user can call from the phone (「打給 Hermes」).
+type Agent struct {
+	ID        string `yaml:"id"`   // lowercase, used in the API
+	Name      string `yaml:"name"` // shown in the app, Recents and Siri
+	Kind      string `yaml:"kind"` // openai_chat | webhook
+	BaseURL   string `yaml:"base_url"`
+	URL       string `yaml:"url"` // webhook
+	Model     string `yaml:"model"`
+	APIKey    string `yaml:"api_key"`
+	APIKeyEnv string `yaml:"api_key_env"`
+	// Empty fields fall back to agent_defaults.
+	SystemPrompt   string   `yaml:"system_prompt"`
+	Greeting       string   `yaml:"greeting"`
+	Thinking       string   `yaml:"thinking"`
+	ThinkingAfterS int      `yaml:"thinking_after_s"`
+	TimeoutS       int      `yaml:"timeout_s"`
+	GoodbyePhrases []string `yaml:"goodbye_phrases"`
+	Farewell       string   `yaml:"farewell"`
+	TTS            string   `yaml:"tts"`
+	Voice          string   `yaml:"voice"`
+	SilenceMs      int      `yaml:"silence_ms"`
+	MaxCallMinutes int      `yaml:"max_call_minutes"`
+}
+
+// ResolvedAPIKey returns the inline key or the one from APIKeyEnv.
+func (a Agent) ResolvedAPIKey() string {
+	if a.APIKeyEnv != "" {
+		if v := os.Getenv(a.APIKeyEnv); v != "" {
+			return v
+		}
+	}
+	return a.APIKey
+}
+
+// AgentDefaults fill the empty fields of every agent. Texts may use {name}.
+type AgentDefaults struct {
+	SystemPrompt   string   `yaml:"system_prompt"`
+	Greeting       string   `yaml:"greeting"`
+	Thinking       string   `yaml:"thinking"`         // said when the agent is slow ("" = only the processing sound)
+	ThinkingAfterS int      `yaml:"thinking_after_s"` // when to say Thinking
+	TimeoutS       int      `yaml:"timeout_s"`        // give up on one answer
+	TimeoutMessage string   `yaml:"timeout_message"`  // said when an answer times out or fails
+	NoSpeech       string   `yaml:"no_speech"`        // said once when the user is silent
+	GoodbyePhrases []string `yaml:"goodbye_phrases"`  // a short utterance with one of these ends the call
+	Farewell       string   `yaml:"farewell"`
+	SilenceMs      int      `yaml:"silence_ms"`
+	MaxCallMinutes int      `yaml:"max_call_minutes"`
+}
+
 // Callback configures 「回撥未接來電」: which missed calls are played back and
 // the sentences around them. Every text is a template; placeholders:
 // {caller} {when} {month} {day} {weekday} {period} {time} {h12} {h24} {hh}
@@ -238,6 +289,21 @@ func Default() *Config {
 			TTSCacheDir:   "./data/tts-cache",
 			RetentionDays: 7,
 		},
+		AgentDefaults: AgentDefaults{
+			SystemPrompt: "你正在透過電話跟使用者講話，你說的每個字都會被念出來。使用者的話來自語音辨識，可能有錯字或同音字，請照意思理解。" +
+				"用繁體中文、口語、一到三句話回答；不要用 markdown、清單、網址、程式碼或表情符號，數字和時間用念得出來的方式寫。" +
+				"需要花時間的工作先說一句你要做什麼。對話該結束時（例如使用者道別），在回答最後加上 [[hangup]]。",
+			Greeting:       "你好，我是{name}，請說。",
+			Thinking:       "我還在處理，請稍等一下。",
+			ThinkingAfterS: 12,
+			TimeoutS:       120,
+			TimeoutMessage: "抱歉，{name}現在沒有回應，你可以再說一次。",
+			NoSpeech:       "我沒聽到，請再說一次。",
+			GoodbyePhrases: []string{"再見", "掰掰", "拜拜", "沒事了", "先這樣", "bye"},
+			Farewell:       "好，再見。",
+			SilenceMs:      1000,
+			MaxCallMinutes: 30,
+		},
 		Callback: Callback{
 			WindowHours:   24,
 			MaxCalls:      5,
@@ -302,6 +368,7 @@ func (c *Config) resolveSecrets() error {
 var (
 	hexSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	hhmm      = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
+	agentID   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 // Validate checks values that would make calls misbehave.
@@ -410,6 +477,28 @@ func (c *Config) Validate() error {
 		}
 		prev = m
 	}
+	agentIDs := map[string]bool{}
+	for i, a := range c.Agents {
+		if !agentID.MatchString(a.ID) || a.Name == "" {
+			add("agents[%d]: id (lowercase letters, digits, -) and name are required", i)
+		}
+		if agentIDs[a.ID] {
+			add("agents: duplicate id %q", a.ID)
+		}
+		agentIDs[a.ID] = true
+		switch a.Kind {
+		case "openai_chat":
+			if a.BaseURL == "" {
+				add("agents[%d] (%s): kind openai_chat needs base_url", i, a.ID)
+			}
+		case "webhook":
+			if a.URL == "" {
+				add("agents[%d] (%s): kind webhook needs url", i, a.ID)
+			}
+		default:
+			add("agents[%d] (%s): kind must be openai_chat or webhook", i, a.ID)
+		}
+	}
 	if c.Storage.RetentionDays < 0 {
 		add("storage.retention_days must be >= 0 (0 keeps everything)")
 	}
@@ -443,4 +532,44 @@ func IsHex(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
+}
+
+// Agent returns the agent with this id or (case-insensitive) name, with
+// agent_defaults applied and {name} filled in.
+func (c *Config) Agent(ref string) (Agent, bool) {
+	for _, a := range c.Agents {
+		if a.ID == ref || strings.EqualFold(a.Name, ref) || strings.EqualFold(a.ID, ref) {
+			d := c.AgentDefaults
+			pick := func(v, def string) string {
+				if v == "" {
+					v = def
+				}
+				return strings.ReplaceAll(v, "{name}", a.Name)
+			}
+			a.SystemPrompt = pick(a.SystemPrompt, d.SystemPrompt)
+			a.Greeting = pick(a.Greeting, d.Greeting)
+			a.Thinking = pick(a.Thinking, d.Thinking)
+			a.Farewell = pick(a.Farewell, d.Farewell)
+			if a.ThinkingAfterS == 0 {
+				a.ThinkingAfterS = d.ThinkingAfterS
+			}
+			if a.TimeoutS == 0 {
+				a.TimeoutS = d.TimeoutS
+			}
+			if len(a.GoodbyePhrases) == 0 {
+				a.GoodbyePhrases = d.GoodbyePhrases
+			}
+			if a.SilenceMs == 0 {
+				a.SilenceMs = d.SilenceMs
+			}
+			if a.MaxCallMinutes == 0 {
+				a.MaxCallMinutes = d.MaxCallMinutes
+			}
+			if a.Model == "" {
+				a.Model = "hermes-agent"
+			}
+			return a, true
+		}
+	}
+	return Agent{}, false
 }

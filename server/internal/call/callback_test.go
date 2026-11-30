@@ -39,3 +39,19 @@ func TestRenderCallbackText(t *testing.T) {
 		t.Fatalf("older: %q", got)
 	}
 }
+
+func TestIsGoodbye(t *testing.T) {
+	phrases := config.Default().AgentDefaults.GoodbyePhrases
+	for text, want := range map[string]bool{
+		"再見":     true,
+		"好，再見。":  true,
+		"Bye!":   true,
+		"沒事了，掰掰": true,
+		"我們再見面的時候再說這件事吧": false, // long sentence that merely contains 再見
+		"明天天氣如何":         false,
+	} {
+		if got := isGoodbye(text, phrases); got != want {
+			t.Errorf("isGoodbye(%q) = %v, want %v", text, got, want)
+		}
+	}
+}

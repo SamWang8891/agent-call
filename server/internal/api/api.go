@@ -71,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/devices/{id}/token", s.deviceAuth(s.updateToken))
 	mux.HandleFunc("POST /v1/devices/{id}/test-call", s.deviceAuth(s.testCall))
 	mux.HandleFunc("POST /v1/devices/{id}/callback", s.deviceAuth(s.callback))
+	mux.HandleFunc("GET /v1/devices/{id}/agents", s.deviceAuth(s.listAgents))
+	mux.HandleFunc("POST /v1/devices/{id}/dial", s.deviceAuth(s.dial))
 	mux.HandleFunc("GET /v1/devices/{id}/fake-push", s.deviceAuth(s.fakePush))
 
 	mux.HandleFunc("GET /v1/media/{id}", s.media)
@@ -575,6 +577,32 @@ func (s *Server) testCall(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Engine.StartCallback(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
+	out := model.AgentList{Agents: []model.AgentInfo{}}
+	for _, a := range s.Engine.Agents() {
+		out.Agents = append(out.Agents, model.AgentInfo{ID: a.ID, Name: a.Name})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) dial(w http.ResponseWriter, r *http.Request) {
+	var req model.DialRequest
+	if err := decode(r, &req, 4096); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if req.Agent == "" {
+		writeErr(w, badRequest("agent is required"))
+		return
+	}
+	out, err := s.Engine.StartDial(r.Context(), r.PathValue("id"), req.Agent)
 	if err != nil {
 		writeErr(w, err)
 		return

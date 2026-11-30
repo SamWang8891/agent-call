@@ -79,11 +79,17 @@ agentcall call --say "起床了！" --expect ack --urgent
 
 Exit codes: `0` answered, `2` missed, `3` declined, `1` error.
 
+## Call an agent from the phone
+
+Tap 「打給 Hermes」 in the app (or Hermes in iPhone Recents) to talk to an
+agent: your speech goes to its OpenAI-compatible chat endpoint and its answer
+is spoken back. Setup: [`docs/hermes.md`](docs/hermes.md#2-you-call-hermes).
+
 ## Use from an agent (MCP)
 
 `agentcall mcp` is a stdio MCP server with tools `call_user`, `call_turn`, `call_hangup`, `call_status`;
 the server also serves the same tools at `/mcp` (streamable HTTP, API key as bearer token).
-Hermes setup: [`docs/hermes.md`](docs/hermes.md).
+Hermes setup (MCP + skill in `integrations/hermes/`): [`docs/hermes.md`](docs/hermes.md).
 
 ## Development
 

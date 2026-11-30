@@ -533,13 +533,28 @@ func (d *Device) Callback(ctx context.Context, a Attempt) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	d.phoneSession(ctx, a, r.CallID, r.WSURL, r.CallToken, "callback")
+	return r.CallID, nil
+}
+
+// Dial presses 「打給 <agent>」: like Callback, for a conversation with an agent.
+func (d *Device) Dial(ctx context.Context, agent string, a Attempt) (string, error) {
+	cl := client.NewDevice(d.opts.Server, d.opts.DeviceID, d.opts.DeviceSecret)
+	r, err := cl.Dial(ctx, "", agent)
+	if err != nil {
+		return "", err
+	}
+	d.phoneSession(ctx, a, r.CallID, r.WSURL, r.CallToken, "inbound")
+	return r.CallID, nil
+}
+
+func (d *Device) phoneSession(ctx context.Context, a Attempt, callID, wsURL, token, mode string) {
 	a.Action = Answer
 	p := push.Payload{
-		V: 1, Type: "call", CallID: r.CallID, Attempt: 1, CallerName: "callback", Mode: "callback",
-		RingTimeoutS: 3600, WSURL: r.WSURL, CallToken: r.CallToken,
+		V: 1, Type: "call", CallID: callID, Attempt: 1, CallerName: mode, Mode: mode,
+		RingTimeoutS: 3600, WSURL: wsURL, CallToken: token,
 	}
-	s := d.newSession(ctx, p, a, d.log.With("call_id", r.CallID, "callback", true))
+	s := d.newSession(ctx, p, a, d.log.With("call_id", callID, "mode", mode))
 	s.state = stateActive
 	go s.run()
-	return r.CallID, nil
 }

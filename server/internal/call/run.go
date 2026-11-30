@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SamWang8891/agent-call/server/internal/auth"
+	"github.com/SamWang8891/agent-call/server/internal/config"
 	"github.com/SamWang8891/agent-call/server/internal/ids"
 	"github.com/SamWang8891/agent-call/server/internal/media"
 	"github.com/SamWang8891/agent-call/server/internal/model"
@@ -61,6 +62,8 @@ type callRun struct {
 
 	firstPCM []byte        // turn 1's say, rendered before ringing
 	callback []*store.Call // missed calls to play (callback sessions only)
+	agent    *config.Agent // the agent the user called (inbound sessions only)
+	token    string        // call_token handed to the phone (phone-started sessions)
 
 	attempt        int
 	seq            int
@@ -97,8 +100,12 @@ func (c *callRun) run(delay time.Duration) {
 			c.finish(model.EndError)
 		}
 	}()
-	if c.req.Mode == model.ModeCallback {
+	switch c.req.Mode {
+	case model.ModeCallback:
 		c.runCallback()
+		return
+	case model.ModeInbound:
+		c.runInbound()
 		return
 	}
 	if delay > 0 {

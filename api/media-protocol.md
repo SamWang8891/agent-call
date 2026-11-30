@@ -105,17 +105,24 @@ Declined: `app → hello`, `app → declined`, socket closes.
 Missed (app side): local ring timer fires → `app → ended {reason:"ring_timeout"}`.
 Blocked by Focus: `app → hello`, `app → ended {reason:"blocked", detail:"filteredByDoNotDisturb"}` — the server counts the attempt as unanswered and retries after `retry_gap_s` (the iOS repeated-calls exception may let the next one through).
 
-## Callback sessions
+## Phone-started sessions (callback, dial)
 
-The user calls back missed calls (button in the app, or tapping an Agent Call
-entry in iPhone Recents → `INStartCallIntent`). There is no push and no
-ringing:
+Two kinds of session start on the phone, with no push and no ringing:
+
+- **callback**: the user calls back missed calls (button in the app, the
+  missed-call notification, or an Agent Call entry in iPhone Recents).
+- **dial**: the user calls an agent such as Hermes (agent list in the app,
+  Recents, or Siri 「用 Agent Call 打給 Hermes」 → `INStartCallIntent` whose
+  contact name matches an agent name). The HTTP call is
+  `POST /v1/devices/{id}/dial {agent}` instead of `/callback`.
+
+Both follow the same steps:
 
 1. The app starts an outgoing CallKit call (`CXStartCallAction`), configures
    the audio session (same rules as answering), and reports
    `startedConnectingAt`.
-2. It calls `POST /v1/devices/{id}/callback` (device secret) and gets
-   `ws_url` + `call_token`.
+2. It calls `POST /v1/devices/{id}/callback` or `/dial` (device secret) and
+   gets `ws_url` + `call_token`.
 3. It connects and sends `hello{call_id, attempt:1, app_version, state:"active"}`.
    When the socket is open it reports `connectedAt` to CallKit.
 4. From here it is a normal answered call: the server sends `play_start`…,

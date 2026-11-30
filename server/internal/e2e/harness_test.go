@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -38,6 +39,9 @@ type fakeAI struct {
 	ttsCalls  atomic.Int32
 	ttsInputs []string
 	failTTS   atomic.Bool
+	sttQueue  []string                                    // answered in order before falling back to sttText
+	chat      func(messages []map[string]string) []string // streamed answer pieces
+	chatReqs  [][]map[string]string
 }
 
 func newFakeAI(t *testing.T) *fakeAI {
@@ -74,8 +78,33 @@ func newFakeAI(t *testing.T) *fakeAI {
 			}
 			f.mu.Lock()
 			text := f.sttText
+			if len(f.sttQueue) > 0 {
+				text, f.sttQueue = f.sttQueue[0], f.sttQueue[1:]
+			}
 			f.mu.Unlock()
 			json.NewEncoder(w).Encode(map[string]string{"text": text})
+		case "/v1/chat/completions":
+			var req struct {
+				Messages []map[string]string `json:"messages"`
+				Stream   bool                `json:"stream"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.mu.Lock()
+			f.chatReqs = append(f.chatReqs, req.Messages)
+			chat := f.chat
+			f.mu.Unlock()
+			pieces := []string{"好的。"}
+			if chat != nil {
+				pieces = chat(req.Messages)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, p := range pieces {
+				b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{"content": p}}}})
+				fmt.Fprintf(w, "data: %s\n\n", b)
+				w.(http.Flusher).Flush()
+				time.Sleep(30 * time.Millisecond)
+			}
+			fmt.Fprint(w, "data: [DONE]\n\n")
 		default:
 			http.NotFound(w, r)
 		}
@@ -101,7 +130,8 @@ type env struct {
 }
 
 type envOpts struct {
-	mutate func(c *config.Config)
+	mutate    func(c *config.Config)
+	withAgent bool // add agent "hermes" backed by the fake chat endpoint
 }
 
 func newEnv(t *testing.T, o envOpts) *env {
@@ -123,6 +153,9 @@ func newEnv(t *testing.T, o envOpts) *env {
 	cfg.TTS.Providers = map[string]config.Provider{"local": {BaseURL: ai.srv.URL + "/v1", Model: "kokoro", Voice: "zf_xiaobei"}}
 	cfg.ListenDefaults.SilenceMs = 400
 	cfg.Policy.MaxCallsPerHour = 100
+	if o.withAgent {
+		cfg.Agents = []config.Agent{{ID: "hermes", Name: "Hermes", Kind: "openai_chat", BaseURL: ai.srv.URL + "/v1", ThinkingAfterS: 30}}
+	}
 	if o.mutate != nil {
 		o.mutate(cfg)
 	}

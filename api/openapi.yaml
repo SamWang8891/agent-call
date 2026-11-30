@@ -374,6 +374,80 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /v1/devices/{device_id}/agents:
+    get:
+      tags: [devices]
+      summary: Agents the user can call (config `agents:`)
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents]
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: string, example: hermes }
+                        name: { type: string, example: Hermes, description: 'Display name; also what Siri / Recents call it.' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/{device_id}/dial:
+    post:
+      tags: [devices]
+      summary: The user calls an agent (inbound call)
+      description: |
+        Creates an inbound session (`mode: inbound`) and returns where to
+        connect, exactly like `/callback` (media-protocol.md, "Phone-started
+        sessions"). The server greets, then loops: listen → STT → send the
+        text to the agent → speak its reply (streamed sentence by sentence)
+        until the user hangs up, says a goodbye phrase, or the agent ends the
+        call. Each exchange is a turn of the session: `say` = the agent's
+        reply, `result` = what the user said. Agents are OpenAI-compatible
+        chat endpoints (e.g. the Hermes API server) or webhooks.
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent]
+              properties:
+                agent: { type: string, description: 'Agent id from /agents; the display name is accepted too (Siri gives names).' }
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, ws_url, call_token, agent]
+                properties:
+                  call_id: { type: string }
+                  ws_url: { type: string }
+                  call_token: { type: string }
+                  agent: { type: string, description: 'Display name of the agent.' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404':
+          description: Unknown agent (`agent_not_found`) or device
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: A call is already running for this device (`device_busy`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /v1/devices/{device_id}/fake-push:
     get:
       tags: [devices]
@@ -505,6 +579,7 @@ components:
                 - call_ended
                 - invalid_pair_code
                 - name_taken
+                - agent_not_found
                 - internal
             message: { type: string }
 
@@ -681,10 +756,10 @@ components:
         api_key_name: { type: string }
         caller_name: { type: string }
         mode:
-          description: The request mode, or `callback` for a callback session.
+          description: The request mode, `callback` for a callback session, `inbound` when the user called an agent.
           oneOf:
             - { $ref: '#/components/schemas/Mode' }
-            - { type: string, enum: [callback] }
+            - { type: string, enum: [callback, inbound] }
         priority: { $ref: '#/components/schemas/Priority' }
         status: { $ref: '#/components/schemas/CallStatus' }
         end_reason:

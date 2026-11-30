@@ -1,6 +1,22 @@
-# Using Agent Call from Hermes
+# Using Agent Call with Hermes
 
-Hermes talks to Agent Call over MCP. Two ways:
+Two directions:
+
+1. **Hermes calls you** — Hermes uses the Agent Call MCP tools (plus the
+   skill that tells it when and how to call).
+2. **You call Hermes** — tap 「打給 Hermes」 in the app (or the Hermes entry in
+   iPhone Recents). Agent Call turns your speech into text, sends it to the
+   Hermes API server and speaks Hermes' answer back.
+
+# 1. Hermes calls you
+
+Install the skill:
+
+```bash
+cp -r integrations/hermes/agent-call ~/.hermes/skills/
+```
+
+Then connect the MCP server. Two ways:
 
 ## stdio (recommended)
 
@@ -65,3 +81,50 @@ Hermes will typically do:
 1. `call_user { message: "明天想幾點起床？", keep_open: true }` → `result.text: "七點半"`
 2. `call_turn { call_id, message: "好，七點半叫你。還有別的事嗎？", expect: "text" }` → `"沒有了"`
 3. `call_hangup { call_id, message: "晚安！" }`
+
+# 2. You call Hermes
+
+Hermes has an OpenAI-compatible API server; Agent Call talks to it like any
+chat client.
+
+1. Enable it in `~/.hermes/.env` and restart `hermes gateway`:
+
+   ```bash
+   API_SERVER_ENABLED=true
+   API_SERVER_KEY=<a long random string>
+   # Only when Agent Call runs on another machine (default is 127.0.0.1):
+   API_SERVER_HOST=0.0.0.0
+   # API_SERVER_PORT=8642
+   ```
+
+2. Add Hermes to the Agent Call config and put the key in `.env`
+   (`HERMES_API_KEY=…`):
+
+   ```yaml
+   agents:
+     - id: hermes
+       name: Hermes            # what the app, Recents and Siri show
+       kind: openai_chat
+       base_url: "http://<hermes host>:8642/v1"
+       api_key_env: HERMES_API_KEY
+   ```
+
+   Optional per agent: `system_prompt`, `greeting`, `thinking`,
+   `thinking_after_s`, `timeout_s`, `goodbye_phrases`, `farewell`, `tts`,
+   `voice`, `silence_ms`, `max_call_minutes` (defaults in `agent_defaults:`).
+
+3. Restart `agentcall serve`. The app shows 「打給 Hermes」.
+
+How a call goes: greeting → you talk → (processing sound while Hermes thinks
+and uses its tools; after `thinking_after_s` you hear 「我還在處理」) → Hermes'
+answer is spoken sentence by sentence as it streams in → you talk again …
+Saying a short goodbye (「好，再見」) or Hermes ending the conversation (it adds
+`[[hangup]]`, which the default system prompt explains) ends the call. Each
+exchange is stored as a turn of the call (`GET /v1/calls/{id}`).
+
+The phone conversation is its own API session: it does not continue a
+Telegram or CLI conversation, but Hermes' long-term memory and tools apply.
+
+Any other agent works the same way if it offers an OpenAI-compatible
+`/chat/completions` endpoint, or use `kind: webhook` (`url:`): Agent Call
+POSTs `{call_id, turn, text, history}` and expects `{"say": "...", "hangup": false}`.
