@@ -1,0 +1,773 @@
+openapi: 3.1.0
+info:
+  title: agentcall API
+  version: 1.0.0
+  description: |
+    agentcall turns an API call into a native incoming call on the user's phone
+    (iOS: PushKit + CallKit). It speaks text, listens, and returns what the user
+    said as text or audio. It contains no LLM: the caller decides what to say.
+
+    This file is the contract. The Go server, the CLI, the MCP server, the iOS
+    app and any later Android app follow it. The media WebSocket is described in
+    `media-protocol.md` and the push payload in `push-payload.md`.
+
+    Conventions
+    - All bodies are JSON (UTF-8). Times are RFC 3339 strings in UTC.
+    - IDs are prefixed ULIDs: `c_` call, `t_` turn, `d_` device, `r_` recording.
+    - Errors always use the `Error` schema.
+servers:
+  - url: https://agentcall.example.com
+
+security:
+  - apiKey: []
+
+tags:
+  - name: calls
+  - name: devices
+  - name: media
+  - name: ops
+
+paths:
+  /v1/calls:
+    post:
+      tags: [calls]
+      summary: Start a call
+      description: |
+        Returns 202 right away unless `wait=true`. With `wait=true` the request
+        blocks until the first turn has a result or the call ends (at most
+        `wait_s` seconds, then it returns the current state with 202).
+      parameters:
+        - { name: wait, in: query, schema: { type: boolean, default: false } }
+        - { name: wait_s, in: query, schema: { type: integer, default: 180, minimum: 1, maximum: 900 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CallRequest' }
+      responses:
+        '200':
+          description: wait=true and the first turn finished or the call ended
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallOutcome' }
+        '202':
+          description: Accepted (or wait timed out); the call is in progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallOutcome' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '423': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+
+  /v1/calls/{call_id}:
+    get:
+      tags: [calls]
+      summary: Call state with every turn and result
+      parameters: [ { $ref: '#/components/parameters/CallID' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Call' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/calls/{call_id}/events:
+    get:
+      tags: [calls]
+      summary: Server-Sent Events stream for one call
+      description: |
+        `event:` is one of the names in `EventName`. `data:` is an `Event` JSON
+        object. Events already recorded for the call are replayed first, then
+        live events follow. The stream closes after `call.ended`.
+        A `: keepalive` comment is sent every 15 s.
+      parameters: [ { $ref: '#/components/parameters/CallID' } ]
+      responses:
+        '200':
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/calls/{call_id}/turn:
+    post:
+      tags: [calls]
+      summary: Send the next turn (converse mode)
+      description: |
+        Only valid while the call is `waiting_caller`. Blocks until the turn has
+        a result unless `async=true`, which returns 202 at once.
+      parameters:
+        - { $ref: '#/components/parameters/CallID' }
+        - { name: async, in: query, schema: { type: boolean, default: false } }
+        - { name: wait_s, in: query, schema: { type: integer, default: 180, minimum: 1, maximum: 900 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Turn' }
+      responses:
+        '200':
+          description: Turn finished
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnOutcome' }
+        '202':
+          description: async=true (or wait timed out)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TurnOutcome' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: Call is not waiting for the caller (`call_not_waiting`) or already ended (`call_ended`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/calls/{call_id}/hangup:
+    post:
+      tags: [calls]
+      summary: End the call, optionally saying something first
+      parameters: [ { $ref: '#/components/parameters/CallID' } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                say: { $ref: '#/components/schemas/Say' }
+      responses:
+        '200':
+          description: The call ended (or was already over)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CallOutcome' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/recordings/{recording_file}:
+    get:
+      tags: [calls]
+      summary: Download a recording
+      description: '`recording_file` is `<recording_id>.wav`, for example `r_01JD….wav`. 16 kHz mono s16le WAV.'
+      parameters:
+        - { name: recording_file, in: path, required: true, schema: { type: string, pattern: '^r_[0-9A-Z]{26}\.wav$' } }
+      responses:
+        '200':
+          description: WAV file
+          content:
+            audio/wav:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/devices:
+    get:
+      tags: [devices]
+      summary: List devices
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: '#/components/schemas/Device' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/pair-codes:
+    post:
+      tags: [devices]
+      summary: Create a one-time pairing code (used by `agentcall device pair`)
+      description: |
+        The code is valid for 10 minutes and can be used once. Only its hash is
+        stored. `pair_url` is what the QR code encodes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', example: sam-iphone }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, name, expires_at, pair_url]
+                properties:
+                  code: { type: string, example: 'K7QF-3MZD' }
+                  name: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  pair_url: { type: string, example: 'agentcall://pair?code=K7QF-3MZD&name=sam-iphone&server=https%3A%2F%2Fagentcall.example.com', description: 'Carries server, code and name (the app must send back the same name).' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/pair:
+    post:
+      tags: [devices]
+      summary: Register a device with a pairing code (called by the app)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairRequest' }
+      responses:
+        '201':
+          description: Paired. Store `device_secret` in the Keychain; it is never shown again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device_id, device_secret, name]
+                properties:
+                  device_id: { type: string, example: d_01JD8Y2K3M4N5P6Q7R8S9T0V1W }
+                  device_secret: { type: string }
+                  name: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401':
+          description: Unknown, used or expired code (`invalid_pair_code`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/{device_id}:
+    get:
+      tags: [devices]
+      summary: One device (caller API key or that device's secret)
+      security: [ { apiKey: [] }, { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [devices]
+      summary: Remove a device
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      responses:
+        '204': { description: Removed }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/{device_id}/token:
+    put:
+      tags: [devices]
+      summary: Update the push token (called by the app whenever PushKit gives a new one)
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [voip_token]
+              properties:
+                voip_token: { type: string, description: 'Hex push token' }
+                apns_env: { $ref: '#/components/schemas/APNsEnv' }
+                app_version: { type: string }
+      responses:
+        '204': { description: Updated }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/{device_id}/test-call:
+    post:
+      tags: [devices]
+      summary: '"Call me in 5 seconds" (called by the app)'
+      description: |
+        Starts an `announce` call to this device after `delay_s` seconds. It uses
+        the `test_call` texts from the server config. Counts toward no API key's
+        hourly limit, but at most one test call per device per 30 seconds.
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                delay_s: { type: integer, default: 5, minimum: 0, maximum: 60 }
+                mode: { $ref: '#/components/schemas/Mode' }
+      responses:
+        '202':
+          description: Scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, ring_at]
+                properties:
+                  call_id: { type: string }
+                  ring_at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+
+  /v1/devices/{device_id}/callback:
+    post:
+      tags: [devices]
+      summary: Call back missed calls (the user starts it from the app or iPhone Recents)
+      description: |
+        Creates a callback session (a call with `mode: callback`) and returns
+        where to connect. The app has already started an outgoing CallKit call;
+        it connects to `ws_url?token=call_token` and sends
+        `hello{state:"active"}` (media-protocol.md, "Callback sessions").
+
+        The server then plays every missed call of this device that has not
+        been called back yet (newest last, at most `callback.max_calls`,
+        within `callback.window_hours`). Each one starts with when it was
+        meant to be heard, e.g. 「這是今天凌晨 0 點 41 分，Hermes 打來的電話：」,
+        followed by the original `say`. If the original call expected an
+        answer it listens with the original `listen` settings and delivers the
+        answer to the original caller as a `call.callback` event on the
+        original call (SSE, webhook, and `GET /v1/calls/{id}` →
+        `callback_result`). With no missed calls it says so and hangs up.
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call_id, ws_url, call_token, missed]
+                properties:
+                  call_id: { type: string }
+                  ws_url: { type: string }
+                  call_token: { type: string }
+                  missed: { type: integer, description: 'How many missed calls will be played (0 = none).' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: A call is already running for this device (`device_busy`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/devices/{device_id}/fake-push:
+    get:
+      tags: [devices]
+      summary: Fake push stream for `agentcall fake-device` (only when `apns.driver = fake`)
+      description: |
+        SSE. Each push the server would have sent to APNs arrives as
+        `event: push` with `data:` = the push payload JSON (`push-payload.md`).
+        Returns 404 when the driver is not `fake`.
+      security: [ { deviceSecret: [] } ]
+      parameters: [ { $ref: '#/components/parameters/DeviceID' } ]
+      responses:
+        '200':
+          description: text/event-stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /v1/media/{call_id}:
+    get:
+      tags: [media]
+      summary: Media WebSocket (see media-protocol.md)
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/CallID' }
+        - { name: token, in: query, required: true, schema: { type: string }, description: 'call_token from the push payload' }
+      responses:
+        '101': { description: Switching Protocols }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The call already ended (`call_ended`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /mcp:
+    post:
+      tags: [ops]
+      summary: MCP streamable HTTP endpoint (tools call_user, call_turn, call_hangup, call_status)
+      description: |
+        Stateless streamable HTTP: no Mcp-Session-Id, every request carries the
+        API key and runs the tools with it. GET and DELETE return 405.
+      responses:
+        '200': { description: MCP response }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /healthz:
+    get:
+      tags: [ops]
+      security: []
+      summary: Liveness
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  version: { type: string }
+
+  /metrics:
+    get:
+      tags: [ops]
+      security: []
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Prometheus text format
+          content:
+            text/plain:
+              schema: { type: string }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: Caller API key. The server stores only its SHA-256.
+    deviceSecret:
+      type: http
+      scheme: bearer
+      description: The `device_secret` returned by `/v1/devices/pair`.
+
+  parameters:
+    CallID:
+      name: call_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^c_[0-9A-Z]{26}$' }
+    DeviceID:
+      name: device_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^d_[0-9A-Z]{26}$' }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code.
+              enum:
+                - invalid_request
+                - unauthorized
+                - not_found
+                - device_not_found
+                - device_busy
+                - quiet_hours
+                - rate_limited
+                - tts_failed
+                - call_not_waiting
+                - call_ended
+                - invalid_pair_code
+                - name_taken
+                - internal
+            message: { type: string }
+
+    Mode:
+      type: string
+      enum: [announce, voice, text, converse]
+    Priority:
+      type: string
+      enum: [normal, urgent]
+    APNsEnv:
+      type: string
+      enum: [sandbox, production]
+    Platform:
+      type: string
+      enum: [ios, android]
+      description: Only `ios` is implemented in v1.
+
+    CallStatus:
+      type: string
+      description: |
+        `active` covers every sub-state below it; `call_state` in turn outcomes
+        reports the sub-state (`playing`, `listening`, `processing`,
+        `waiting_caller`) while the call is active.
+      enum: [created, pushing, ringing, answered, active, playing, listening, processing, waiting_caller, retry_wait, escalating, ended]
+    EndReason:
+      type: string
+      enum: [completed, hangup_user, hangup_caller, declined, missed, push_failed, caller_timeout, error]
+
+    Say:
+      type: object
+      description: |
+        What to play. Exactly one of `text`, `audio_url`, `audio_base64`.
+        Omitted `voice`/`tts` fall back to the config defaults.
+      properties:
+        text: { type: string, maxLength: 2000 }
+        voice: { type: string }
+        tts: { type: string, description: 'TTS provider name from the config' }
+        audio_url: { type: string, format: uri }
+        audio_base64: { type: string }
+        format: { type: string, description: 'Container/codec of audio_base64, e.g. mp3, wav, m4a' }
+
+    Listen:
+      type: object
+      description: How to listen after `say`. Omitted fields use the config `listen_defaults`.
+      properties:
+        return:
+          type: array
+          items: { type: string, enum: [text, audio] }
+          minItems: 1
+        stt: { type: string, description: 'STT provider name from the config' }
+        language: { type: string, example: zh }
+        prompt: { type: string }
+        max_seconds: { type: integer, minimum: 1, maximum: 300 }
+        silence_ms: { type: integer, minimum: 200, maximum: 5000 }
+        no_speech_timeout_s: { type: integer, minimum: 1, maximum: 60 }
+        reprompt:
+          description: Said once when no speech is heard. `null` disables the reprompt.
+          oneOf:
+            - { $ref: '#/components/schemas/Say' }
+            - { type: 'null' }
+
+    Turn:
+      type: object
+      description: Either part may be omitted (only say, or only listen). An empty object is invalid.
+      properties:
+        say: { $ref: '#/components/schemas/Say' }
+        listen:
+          oneOf:
+            - { $ref: '#/components/schemas/Listen' }
+            - { type: 'null' }
+
+    TurnResult:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [speech, no_speech, dtmf, hangup, none]
+          description: '`none` when the turn did not listen.'
+        text: { type: [string, 'null'] }
+        language: { type: [string, 'null'] }
+        audio_url: { type: [string, 'null'], format: uri }
+        recording_id: { type: [string, 'null'] }
+        duration_ms: { type: integer }
+        dtmf: { type: [string, 'null'] }
+        stt_provider: { type: [string, 'null'] }
+        stt_latency_ms: { type: [integer, 'null'] }
+        error: { type: string, description: 'Set when part of the turn failed (e.g. `stt_failed: …`, `tts_failed: …`). Other fields still hold what worked.' }
+
+    TurnOutcome:
+      type: object
+      required: [call_id, turn, call_state]
+      properties:
+        call_id: { type: string }
+        turn: { type: integer, description: '1-based turn index' }
+        result:
+          oneOf:
+            - { $ref: '#/components/schemas/TurnResult' }
+            - { type: 'null' }
+        call_state: { $ref: '#/components/schemas/CallStatus' }
+
+    CallOutcome:
+      description: Returned by POST /v1/calls and /hangup. `turn`/`result` are null until a turn finished.
+      allOf:
+        - { $ref: '#/components/schemas/TurnOutcome' }
+        - type: object
+          required: [status, attempts]
+          properties:
+            status: { $ref: '#/components/schemas/CallStatus' }
+            end_reason:
+              oneOf:
+                - { $ref: '#/components/schemas/EndReason' }
+                - { type: 'null' }
+            attempts: { type: integer }
+            metadata: { type: object, additionalProperties: true }
+
+    RingOptions:
+      type: object
+      properties:
+        timeout_s: { type: integer, minimum: 10, maximum: 55, description: 'Ring time per attempt. iOS stops ringing near 60 s.' }
+        retries: { type: integer, minimum: 0, maximum: 10 }
+        retry_gap_s: { type: integer, minimum: 10, maximum: 179, description: 'Must stay < 180 to use the iOS "repeated calls" exception.' }
+        retry_on_decline: { type: boolean }
+
+    CallRequest:
+      type: object
+      properties:
+        device: { type: string, description: 'Device name or id. Omitted = config default_device.' }
+        caller_name: { type: string, maxLength: 60, description: 'Name shown on the incoming call screen.' }
+        mode: { $ref: '#/components/schemas/Mode' }
+        priority: { $ref: '#/components/schemas/Priority' }
+        say: { $ref: '#/components/schemas/Say' }
+        listen:
+          oneOf:
+            - { $ref: '#/components/schemas/Listen' }
+            - { type: 'null' }
+        ack: { type: boolean, default: false, description: 'announce only: listen for a confirmation (any speech or DTMF 1).' }
+        repeat: { type: integer, minimum: 0, maximum: 5, default: 2, description: 'announce+ack only: replays when not confirmed.' }
+        goodbye:
+          oneOf:
+            - { $ref: '#/components/schemas/Say' }
+            - { type: 'null' }
+        ring: { $ref: '#/components/schemas/RingOptions' }
+        caller_timeout_s: { type: integer, minimum: 10, maximum: 600, description: 'converse only.' }
+        webhook: { type: string, format: uri }
+        metadata: { type: object, additionalProperties: true, description: 'Returned unchanged.' }
+        callback_intro: { type: string, description: 'Overrides callback.intro when the user hears this call later through a callback. Placeholders: {caller} {when} {month} {day} {weekday} {period} {time} {hh} {mm} {hhmm} {ago}.' }
+      required: [say]
+
+    TurnRecord:
+      type: object
+      required: [turn, started_at]
+      properties:
+        turn: { type: integer }
+        say: { $ref: '#/components/schemas/Say' }
+        listen:
+          oneOf:
+            - { $ref: '#/components/schemas/Listen' }
+            - { type: 'null' }
+        result:
+          oneOf:
+            - { $ref: '#/components/schemas/TurnResult' }
+            - { type: 'null' }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+
+    Call:
+      type: object
+      required: [call_id, device_id, mode, priority, status, attempts, created_at, turns]
+      properties:
+        call_id: { type: string }
+        device_id: { type: string }
+        device_name: { type: string }
+        api_key_name: { type: string }
+        caller_name: { type: string }
+        mode:
+          description: The request mode, or `callback` for a callback session.
+          oneOf:
+            - { $ref: '#/components/schemas/Mode' }
+            - { type: string, enum: [callback] }
+        priority: { $ref: '#/components/schemas/Priority' }
+        status: { $ref: '#/components/schemas/CallStatus' }
+        end_reason:
+          oneOf:
+            - { $ref: '#/components/schemas/EndReason' }
+            - { type: 'null' }
+        attempts: { type: integer }
+        created_at: { type: string, format: date-time }
+        answered_at: { type: [string, 'null'], format: date-time }
+        ended_at: { type: [string, 'null'], format: date-time }
+        metadata: { type: object, additionalProperties: true }
+        called_back_at: { type: [string, 'null'], format: date-time, description: 'When the user heard this missed call through a callback.' }
+        callback_result:
+          description: The answer given during the callback (missed calls that expected one).
+          oneOf:
+            - { $ref: '#/components/schemas/TurnResult' }
+            - { type: 'null' }
+        turns:
+          type: array
+          items: { $ref: '#/components/schemas/TurnRecord' }
+
+    Device:
+      type: object
+      required: [id, name, platform, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { $ref: '#/components/schemas/Platform' }
+        apns_env: { $ref: '#/components/schemas/APNsEnv' }
+        token_prefix: { type: [string, 'null'], description: 'First 8 hex chars of the push token.' }
+        app_version: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        busy: { type: boolean, description: 'A call is in progress.' }
+
+    PairRequest:
+      type: object
+      required: [code, name, voip_token, apns_env]
+      properties:
+        code: { type: string, example: 'K7QF-3MZD' }
+        name: { type: string, description: 'Must match the name the code was created for.' }
+        platform: { $ref: '#/components/schemas/Platform' }
+        voip_token: { type: string, description: 'Hex VoIP push token' }
+        apns_env: { $ref: '#/components/schemas/APNsEnv' }
+        app_version: { type: string }
+
+    EventName:
+      type: string
+      enum:
+        - call.pushing
+        - call.ringing
+        - call.answered
+        - call.declined
+        - call.retrying
+        - call.escalated
+        - call.missed
+        - call.ended
+        - call.waiting_caller
+        - turn.playing
+        - turn.listening
+        - turn.speech_started
+        - turn.speech_ended
+        - turn.processing
+        - turn.result
+        - call.callback
+
+    Event:
+      type: object
+      description: |
+        SSE `data:` and webhook body. Event-specific fields sit next to the
+        common ones: `turn.*` events carry `turn`; `turn.result` also carries
+        `result` and `call_state` (same as TurnOutcome); `call.ended` carries
+        `end_reason`; `call.retrying` carries `next_attempt_at`;
+        `call.escalated` carries `channel`. `call.callback` is published on
+        the *original* (missed) call when the user called back: it carries
+        `callback_call_id`, `played_at` and `result` (a TurnResult, or null
+        when the original call expected no answer).
+        Webhooks add the header `X-AgentCall-Signature: sha256=<hex HMAC-SHA256(body, server_secret)>`.
+      required: [event, call_id, ts, attempt]
+      properties:
+        event: { $ref: '#/components/schemas/EventName' }
+        call_id: { type: string }
+        ts: { type: string, format: date-time }
+        attempt: { type: integer }
+        metadata: { type: object, additionalProperties: true }
+      additionalProperties: true

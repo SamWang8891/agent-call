@@ -1,0 +1,33 @@
+# agentcall + local STT/TTS. Image names, tags and model downloads for speaches
+# follow its docs (https://github.com/speaches-ai/speaches) — check them when deploying.
+services:
+  agentcall:
+    build:
+      context: ./server
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    env_file: .env
+    volumes:
+      - ./config.yaml:/etc/agentcall/config.yaml:ro
+      - ./secrets:/secrets:ro
+      - agentcall-data:/data
+    depends_on: [speaches]
+
+  speaches:
+    # CPU build (production runs on CPU). With an NVIDIA GPU use :latest-cuda and add
+    # deploy.resources.reservations.devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    restart: unless-stopped
+    volumes:
+      - hf-cache:/home/ubuntu/.cache/huggingface/hub
+    # Download the STT model once after the first start:
+    #   docker compose exec speaches curl -X POST localhost:8000/v1/models/Systran/faster-whisper-small
+
+  # Optional Taiwanese-accent TTS (enable the `edge` provider in config.yaml):
+  # openai-edge-tts:
+  #   image: travisvn/openai-edge-tts:latest
+  #   restart: unless-stopped
+
+volumes:
+  agentcall-data: {}
+  hf-cache: {}

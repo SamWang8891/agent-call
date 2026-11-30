@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash   # explicit bash = -eo pipefail, so `| tail` keeps failures
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - name: Unit + end-to-end tests (fake APNs + fake phone)
+        run: go test -race -count=1 ./...
+      - run: go build -o bin/agentcall ./cmd/agentcall
+
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build for the simulator
+        run: xcodebuild -project AgentCall.xcodeproj -scheme AgentCall -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO | tail -n 30
+      - name: Unit tests
+        run: |
+          SIM=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')
+          # Ad hoc simulator signing (not CODE_SIGNING_ALLOWED=NO): the Keychain tests need entitlements.
+          xcodebuild test -project AgentCall.xcodeproj -scheme AgentCall -destination "platform=iOS Simulator,name=$SIM" CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= | tail -n 40

@@ -1,0 +1,4 @@
+bin/
+data/
+*.db
+**/*_test.go

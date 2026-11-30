@@ -1,0 +1,120 @@
+# agentcall server config. Copy to config.yaml (gitignored) and edit.
+# Secrets never go in this file: *_env fields name environment variables (.env),
+# and the APNs key is a mounted file.
+
+listen: ":8080"
+public_base_url: "https://agentcall.example.com"   # must be HTTPS/WSS for the phone (iOS ATS)
+server_secret_env: AGENTCALL_SERVER_SECRET          # call_token + webhook HMAC key
+default_device: sam-iphone                       # used when a request names no device
+ffmpeg_path: ""                                  # "" = ffmpeg from PATH
+
+# One line per caller. Create with: agentcall apikey new --name hermes
+api_keys:
+  - { name: hermes, sha256: "0000000000000000000000000000000000000000000000000000000000000000" }
+  - { name: cli,    sha256: "1111111111111111111111111111111111111111111111111111111111111111" }
+
+apns:
+  driver: real              # real | log (print only) | fake (e2e tests, agentcall fake-device)
+  team_id: "8394H9L6SY"
+  key_id: "YYYYYYYYYY"
+  key_path: "/secrets/AuthKey_YYYYYYYYYY.p8"
+  bundle_id: "tw.smashit.agentcall"
+  ack_timeout_s: 10         # push sent → app must say hello within this
+
+call:
+  caller_name: "Agent Call"     # default name on the call screen
+  handle: "agentcall"
+  handle_type: generic      # generic | phone | email — set from the M0 results (docs/spike-results.md)
+
+ring:
+  timeout_s: 45             # 10..55 (iOS stops ringing near 60 s)
+  retries: 2
+  retry_gap_s: 90           # < 180 to use the iOS "repeated calls" exception
+  retry_on_decline: false
+
+converse:
+  caller_timeout_s: 90
+  timeout_message: "我晚點再打給你。"
+
+listen_defaults:
+  return: ["text"]
+  max_seconds: 30
+  silence_ms: 900
+  no_speech_timeout_s: 8
+  reprompt: "我沒聽到，請再說一次。"   # "" = no reprompt by default
+
+# Model and voice names follow speaches / provider docs — check them when deploying.
+stt:
+  default: local
+  providers:
+    local:  { base_url: "http://speaches:8000/v1", model: "Systran/faster-whisper-small" }   # CPU: ~3 s for 10 s of speech; medium was 3x slower with no gain (2026-12-01)
+    openai: { base_url: "https://api.openai.com/v1", model: "whisper-1", api_key_env: OPENAI_API_KEY }
+    groq:   { base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3", api_key_env: GROQ_API_KEY }
+  language: zh
+  prompt: "以下是繁體中文的對話。"
+  opencc: s2twp             # applied when the language starts with zh; "none" disables
+  min_speech_ms: 300
+  hallucination_blocklist: ["謝謝觀看", "謝謝收看", "字幕由Amara.org社區提供", "請不吝點贊 訂閱 轉發 打賞支持明鏡與點點欄目"]
+
+tts:
+  default: local
+  providers:
+    local: { base_url: "http://speaches:8000/v1", model: "speaches-ai/Kokoro-82M-v1.0-ONNX", voice: "zf_xiaobei" }
+    # Optional Taiwanese-accent voice through openai-edge-tts (see docker-compose.yml):
+    # edge: { base_url: "http://openai-edge-tts:5050/v1", model: "tts-1", voice: "zh-TW-HsiaoChenNeural" }
+    # openai: { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini-tts", voice: "alloy", api_key_env: OPENAI_API_KEY }
+
+escalation:
+  alarmkit: true            # M0 (2026-12-01): scheduled from the push handler, rings on time in silent mode + Sleep
+  bark:
+    enabled: false
+    url_env: BARK_URL       # https://api.day.app/<key>
+    level: critical
+
+policy:
+  quiet_hours: null         # e.g. { start: "01:00", end: "07:30", tz: "Asia/Taipei" }
+  during_quiet_hours: urgent_only    # urgent_only | allow | deny
+  max_calls_per_hour: 6     # per API key
+
+storage:
+  sqlite: /data/agentcall.db
+  recordings_dir: /data/recordings
+  tts_cache_dir: /data/tts-cache
+  retention_days: 7
+
+# Everything agentcall itself says or shows (Traditional Chinese by default).
+messages:
+  test_call: "這是 Agent Call 的測試來電。聽到這句話就代表一切正常。"
+  test_call_caller_name: "Agent Call 測試"
+  ack_confirmed: ""         # "" = only the done sound
+  ack_unconfirmed: ""
+  server_error: "抱歉，系統發生錯誤，先掛斷了。"
+  bark_title: "Agent Call 來電沒有接"
+  bark_body: "{caller}：{message}"
+
+# 回撥未接來電 (the user calls back from the app or iPhone Recents).
+# Every text is a template. Placeholders:
+#   {caller} caller_name        {when} when_today / when_yesterday / when_older
+#   {month} {day} {weekday}     {period} name from `periods` (凌晨/早上/…)
+#   {time} `time` (or `time_on_hour` at minute 0)   {h12} {h24} {hh} {m} {mm} {hhmm}
+#   {ago} 剛剛 / N 分鐘前 / N 小時前 / N 天前
+# A call request can override `intro` for itself with "callback_intro".
+callback:
+  window_hours: 24          # older missed calls are not played
+  max_calls: 5              # the newest N, played oldest first
+  timezone: Asia/Taipei
+  intro: "這是{when}，{caller}打來的電話："
+  when_today: "今天{period}{time}"
+  when_yesterday: "昨天{period}{time}"
+  when_older: "{month}月{day}日{period}{time}"
+  time: "{h12}點{m}分"
+  time_on_hour: "{h12}點整"
+  weekdays: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
+  none: "目前沒有未接來電。"
+  outro: "以上是全部的未接來電。"
+  periods:
+    - { from: "00:00", name: "凌晨" }
+    - { from: "05:00", name: "早上" }
+    - { from: "11:00", name: "中午" }
+    - { from: "13:00", name: "下午" }
+    - { from: "18:00", name: "晚上" }
