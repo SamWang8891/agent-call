@@ -77,7 +77,9 @@ Updating later: `git pull && docker compose up -d --build`.
 
 ## 5. Make it reachable from the phone
 
-Only port 8080 of agentcall is published, and only these paths need to be
+Only port 8080 of agentcall is published (on 127.0.0.1; set
+`AGENTCALL_BIND=0.0.0.0` in `.env` when the proxy runs on another machine and
+limit 8080 to the proxy with your firewall), and only these paths need to be
 public:
 
 - `/v1/media/*` — the call audio WebSocket (the proxy must pass WebSocket upgrades)

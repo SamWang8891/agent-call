@@ -6,7 +6,9 @@ services:
     build:
       context: ./server
     restart: unless-stopped
-    ports: ["127.0.0.1:8080:8080"]   # LAN-only setup without a proxy: "8080:8080"
+    # 127.0.0.1 by default. Set AGENTCALL_BIND=0.0.0.0 in .env when the reverse
+    # proxy runs on another machine (or for LAN-only use without a proxy).
+    ports: ["${AGENTCALL_BIND:-127.0.0.1}:8080:8080"]
     env_file: .env
     volumes:
       - ./config.yaml:/etc/agentcall/config.yaml:ro
