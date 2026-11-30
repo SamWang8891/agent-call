@@ -371,12 +371,16 @@ final class AudioEngine {
     }
 
     /// iOS 27 deprecates the non-throwing connect/play; use the new API there.
+    /// The new API only exists in the iOS 27 SDK (Xcode 27, Swift 6.4), so
+    /// older Xcodes (e.g. CI) compile the classic call only.
     private static func connect(_ engine: AVAudioEngine, _ node: AVAudioNode, to other: AVAudioNode, format: AVAudioFormat?) throws {
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             try engine.connectNode(node, to: other, format: format)
-        } else {
-            engine.connect(node, to: other, format: format)
+            return
         }
+        #endif
+        engine.connect(node, to: other, format: format)
     }
 
     /// Starts a player only while its engine runs: playing on a stopped
@@ -386,14 +390,16 @@ final class AudioEngine {
             Log.debug(.audio, "player not started: engine is not running")
             return
         }
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             do {
                 try player.playAudio()
             } catch {
                 Log.error(.audio, "player start failed: \(error.localizedDescription)")
             }
-        } else {
-            player.play()
+            return
         }
+        #endif
+        player.play()
     }
 }
