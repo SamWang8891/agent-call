@@ -24,10 +24,13 @@ services:
     image: ghcr.io/speaches-ai/speaches:latest-cpu
     restart: unless-stopped
     ports: ["127.0.0.1:8000:8000"]   # local only, for downloading models
+    environment:
+      STT_MODEL_TTL: "-1"            # never unload the model (reloading cost seconds on the next call)
+      WHISPER__COMPUTE_TYPE: int8
     volumes:
       - hf-cache:/home/ubuntu/.cache/huggingface/hub
     # Download the STT model once after the first start:
-    #   curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small
+    #   curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-base
 
   edge-tts:
     # OpenAI-compatible wrapper around Microsoft Edge's online voices (free, needs

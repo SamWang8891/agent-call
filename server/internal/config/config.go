@@ -267,7 +267,7 @@ func Default() *Config {
 		ListenDefaults: ListenDefaults{
 			Return:           []string{"text"},
 			MaxSeconds:       30,
-			SilenceMs:        900,
+			SilenceMs:        700, // plan said 900; 700 feels quicker on real calls (D42)
 			NoSpeechTimeoutS: 8,
 			Reprompt:         "我沒聽到，請再說一次。",
 		},

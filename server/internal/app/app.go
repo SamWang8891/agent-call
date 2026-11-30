@@ -35,6 +35,8 @@ type Options struct {
 	Pusher  push.Pusher  // overrides apns.driver (tests)
 	// MCP overrides the /mcp handler factory (nil = the agentcall MCP tools).
 	MCP func(b *api.Backend) http.Handler
+	// NoWarmUp skips the STT warm-up request at start (tests count STT calls).
+	NoWarmUp bool
 }
 
 type App struct {
@@ -157,6 +159,9 @@ func New(cfg *config.Config, opt Options) (*App, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stop = cancel
 	go a.retentionLoop(ctx)
+	if t, ok := sttMap[cfg.STT.Default]; ok && !opt.NoWarmUp {
+		go warmUpSTT(ctx, lg, cfg.STT.Default, t)
+	}
 	return a, nil
 }
 
@@ -165,6 +170,19 @@ func (a *App) Close(ctx context.Context) {
 	a.stop()
 	a.Engine.Shutdown(ctx)
 	a.Store.Close()
+}
+
+// warmUpSTT sends half a second of silence so a local model is loaded before
+// the first call needs it.
+func warmUpSTT(ctx context.Context, lg *slog.Logger, name string, t stt.Transcriber) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	t0 := time.Now()
+	if _, err := t.Transcribe(ctx, stt.Request{PCM: make([]byte, 16000)}); err != nil {
+		lg.Warn("stt warm-up failed", "provider", name, "err", err)
+		return
+	}
+	lg.Info("stt warmed up", "provider", name, "ms", time.Since(t0).Milliseconds())
 }
 
 // retentionLoop removes old recordings and events every hour.

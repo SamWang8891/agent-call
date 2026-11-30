@@ -39,7 +39,7 @@ converse:
 listen_defaults:
   return: ["text"]
   max_seconds: 30
-  silence_ms: 900
+  silence_ms: 700          # quiet this long = the user finished speaking
   no_speech_timeout_s: 8
   reprompt: "我沒聽到，請再說一次。"   # "" = no reprompt by default
 
@@ -47,7 +47,7 @@ listen_defaults:
 stt:
   default: local
   providers:
-    local:  { base_url: "http://speaches:8000/v1", model: "Systran/faster-whisper-small" }   # CPU: ~3 s for 10 s of speech; medium was 3x slower with no gain (2026-12-01)
+    local:  { base_url: "http://speaches:8000/v1", model: "Systran/faster-whisper-base" }   # CPU: ~1 s for 12 s of speech (small ~3 s, medium ~9 s)
     openai: { base_url: "https://api.openai.com/v1", model: "whisper-1", api_key_env: OPENAI_API_KEY }
     groq:   { base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3", api_key_env: GROQ_API_KEY }
   language: zh

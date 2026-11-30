@@ -49,7 +49,7 @@ HERMES_API_KEY=<API_SERVER_KEY from ~/.hermes/.env>   # only for calling Hermes
 | `apns.driver` | `real` |
 | `apns.team_id` / `key_id` / `key_path` / `bundle_id` | e.g. `8394H9L6SY` / `2GV63S5TJR` / `/secrets/AuthKey_2GV63S5TJR.p8` / `tw.smashit.agentcall` |
 | `api_keys` | one line per caller, created below |
-| `stt.providers.local.model` | `Systran/faster-whisper-small` (fast on CPU) |
+| `stt.providers.local.model` | `Systran/faster-whisper-base` (~1 s per sentence on CPU; `small` is ~3× slower, a bit more accurate) |
 | `tts.default` | `edge` (Taiwanese voice through `tools/edge-tts`, needs internet). speaches' Kokoro cannot speak Chinese at the moment |
 | `agents` | Hermes at `http://host.docker.internal:8642/v1` (already in the example) |
 | `policy.quiet_hours` | optional, e.g. `{ start: "01:00", end: "07:30", tz: "Asia/Taipei" }` |
@@ -68,7 +68,7 @@ Keep the keys: Hermes gets the `hermes` one, your shell the `cli` one.
 
 ```bash
 docker compose up -d
-curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small   # STT model, once
+curl -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-base    # STT model, once
 curl -s http://127.0.0.1:8080/healthz                                         # {"ok":true,...}
 docker compose logs -f agentcall
 ```

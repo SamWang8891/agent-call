@@ -181,7 +181,7 @@ func newEnv(t *testing.T, o envOpts) *env {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	a, err := app.New(cfg, app.Options{Log: lg, Version: "e2e", Timing: &timing})
+	a, err := app.New(cfg, app.Options{Log: lg, Version: "e2e", Timing: &timing, NoWarmUp: true})
 	if err != nil {
 		t.Fatal(err)
 	}

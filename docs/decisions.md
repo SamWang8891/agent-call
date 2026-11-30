@@ -52,6 +52,7 @@ where the build differs from `plan.md`. Newest milestone at the bottom.
 | D39 | Hermes integration ships as an agentskills.io skill (`integrations/hermes/agent-call/SKILL.md`) on top of the MCP tools. | MCP gives the tools; the skill gives the judgment: when to call, how to phrase spoken text, how to read results. |
 | D40 | Deployment next to Hermes: `docs/deploy.md`, every compose port bound to 127.0.0.1 by default, only `/v1/media/*`, `/v1/devices/*` and `/healthz` behind the HTTPS proxy, `host.docker.internal` to reach Hermes' API server. | Sam runs Agent Call on the Hermes machine behind his own reverse proxy. |
 | D41 | TTS default: our own `tools/edge-tts` (OpenAI-compatible wrapper around the newest `edge-tts`, voice zh-TW-HsiaoChenNeural). | Tested 2026-12-01: the `travisvn/openai-edge-tts` image fails with 403 (old edge-tts inside), speaches' Kokoro rejects Chinese (espeak "zh"), while edge-tts 7.4.2 works (~1 s per sentence). Building our image from the newest library lets a rebuild fix future breakage. |
+| D42 | STT default `Systran/faster-whisper-base` (int8, model kept loaded with `STT_MODEL_TTL=-1`, warmed up at server start), end-of-speech silence 700 ms. Supersedes the model choice in D36. | Sam found STT too slow. Measured (11.7 s clip, M4 Pro CPU): small 3.1 s warm / 5.3 s after the model had been unloaded, base 1.0 s with the same transcript. The idle unload explained a 4.5 s STT on a 12-character answer. |
 
 ## iOS
 
