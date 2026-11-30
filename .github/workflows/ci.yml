@@ -35,13 +35,18 @@ jobs:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
+      - name: Use the newest stable Xcode on the runner
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - run: xcodegen generate
       - name: Build for the simulator
-        run: xcodebuild -project AgentCall.xcodeproj -scheme AgentCall -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO | tail -n 30
+        run: xcodebuild -quiet -project AgentCall.xcodeproj -scheme AgentCall -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
       - name: Unit tests
         run: |
           SIM=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')
           # Ad hoc simulator signing (not CODE_SIGNING_ALLOWED=NO): the Keychain tests need entitlements.
-          xcodebuild test -project AgentCall.xcodeproj -scheme AgentCall -destination "platform=iOS Simulator,name=$SIM" CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= | tail -n 40
+          xcodebuild test -quiet -project AgentCall.xcodeproj -scheme AgentCall -destination "platform=iOS Simulator,name=$SIM" CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
